@@ -29,6 +29,9 @@ go.work.sum
 # env file
 .env
 
+# 本地实测记录：含真实仓库名和绝对路径，不进版本库
+*.local.md
+
 # Editor/IDE
 # .idea/
 # .vscode/

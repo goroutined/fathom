@@ -1,0 +1,152 @@
+# 安装与使用
+
+这份文档写给要用 fathom 的人。读完应该能装上、启动、拿到一个仓库的架构和改动报告，知道每条命令、每个地址参数和每个接口怎么用。替人操作的 Agent 先读技能文件 [skills/fathom/SKILL.md](../skills/fathom/SKILL.md)，要查命令和参数时再回到这里。设计为什么是这样，看 [spec.md](spec.md)。
+
+## 一分钟跑起来
+
+```bash
+go install github.com/goroutined/fathom/engine/cmd/fathomctl@latest   # 需要 Go 1.24 或更新，以及 git
+fathomctl arch -repo /path/to/repo        # 不开浏览器，先把架构读出来
+fathomctl serve -repo /path/to/repo       # 起服务，浏览器打开 http://127.0.0.1:8899
+```
+
+`go install` 把 `fathomctl` 放在 `$(go env GOPATH)/bin`，这个目录要在 PATH 里。不想安装也可以直接从源码跑，见下面「安装」。
+
+## fathom 做什么
+
+fathom 把一个代码仓库变成一张可以下钻的结构地图，回答两个问题：这个仓库的架构长什么样，这次改动落在了架构的哪一层。
+
+- **看架构**：自动把包分到若干层（入口在上、基础在下）和若干模块，画出谁依赖谁，标出互相依赖、反向依赖和循环依赖。不靠人画图，也不靠大模型猜。
+- **看改动**：比较两个版本（默认是最近一次提交到工作区），架构图上标出哪些模块变了，一路点下去是文件、符号、源码和 diff。
+- **改名字**：机器分的层和模块只有路径，人读的名字写在仓库的 `.fathom/architecture.yaml` 里，在页面上直接改，团队共享。
+
+支持的语言：Go、JS/TS（语言名是 `ts`，覆盖 `.js .jsx .ts .tsx`）、Java。按仓库根目录的清单文件自动认（`go.mod`、`package.json`、`pom.xml` 或 Gradle 构建文件）；认不出、或者一个仓库里有好几种，就在仓库里建 `.fathom/config.yaml` 写一行 `lang: go`。
+
+## 安装
+
+只需要 Go 1.24 或更新、git。项目是纯 Go，没有 cgo，不需要 C 编译器。要看 Go 仓库的话，本机还得有 `go` 命令，因为索引 Go 代码要用它列包。
+
+方式一，直接安装：
+
+```bash
+go install github.com/goroutined/fathom/engine/cmd/fathomctl@latest
+```
+
+方式二，从源码。适合要改 fathom 自己，或者想固定用某个分支的情况：
+
+```bash
+git clone https://github.com/goroutined/fathom
+cd fathom
+go build -o ~/bin/fathomctl ./engine/cmd/fathomctl     # 或者免安装：go run ./engine/cmd/fathomctl <子命令>
+```
+
+验证：拿任意一个仓库跑 `fathomctl arch -repo <仓库路径>`，能打印出层和模块就是装好了。第一次索引一个十万行的仓库大约一秒。
+
+## 起服务看地图
+
+```bash
+fathomctl serve                    # 打开首页，选仓库、选两个版本再进地图
+fathomctl serve -repo /path/to/repo  # 直接打开这个仓库
+fathomctl serve -addr 127.0.0.1:9000 # 端口被占时换一个
+```
+
+服务只监听本机，读的是本地代码，不要暴露到网络上。一个服务能打开任意仓库，换仓库不用重启；模型改完代码，刷新页面就能看到新的结果。
+
+仓库和对比的两端都写在地址里，任何一个状态都能当书签，也能直接交给 Agent 打开：
+
+| 地址 | 含义 |
+|---|---|
+| `http://127.0.0.1:8899/` | 首页：选仓库，左右两列各选一个分支或提交，再进地图 |
+| `/?repo=<仓库绝对路径>` | 最近一次提交 → 工作区（含未提交的改动） |
+| `/?repo=<仓库>&base=main` | main 的分叉点 → 工作区 |
+| `/?repo=<仓库>&base=<ref>&target=<ref>` | 任意两个版本。`ref` 可以是分支名、tag 或提交哈希；`target` 不写就是工作区 |
+| `/?pick=<仓库绝对路径>` | 首页，并把对比选择器打开在这个仓库上 |
+
+页面从上到下是一条路：**架构图**（层和模块，点一个模块看它的上下游和包）→ **包视图**（点右侧的包进来，类型和它的方法排在一起，点符号在左栏看源码）→ **文件窗口**（有改动的文件点开是源码和 diff 并排，点 diff 里的一行，源码跳到对应位置）。页头的下拉能换仓库、换基线、换目标；面包屑能点着往回走；Esc 关掉文件窗口。
+
+层名、模块名、角色和备注都能在页面上直接点开改，改完立刻生效，写回仓库的 `.fathom/architecture.yaml`。
+
+## 给 Agent
+
+替用户操作 fathom 的完整流程是一份独立的技能文件 [skills/fathom/SKILL.md](../skills/fathom/SKILL.md)：什么时候该推荐、怎么向用户说明成本、装好之后每一步怎么做、用完怎么收尾。README 里有一段可以直接放进 `AGENTS.md` 的说明，Agent 需要时会自己去读技能文件。
+
+下面从「命令参考」起是查阅用的：命令、接口、配置文件格式、缓存位置。技能文件里引用的命令和参数以这里为准，改任何一边都要同步另一边。
+
+## 命令参考
+
+不带子命令就是 `index`。所有子命令的完整选项用 `fathomctl <子命令> -h` 看。
+
+| 命令 | 做什么 | 输出到哪 |
+|---|---|---|
+| `fathomctl [index] -repo <仓库> [-rebuild]` | 索引工作区并把图存进缓存；`-rebuild` 忽略缓存 | 统计信息到终端；`-json <文件>` 整张图、`-dot <文件>` 包依赖图 |
+| `fathomctl arch -repo <仓库> [-json] [-pkgs]` | 打印架构骨架：层、模块、模块间依赖、枢纽、循环依赖 | 只到标准输出。`-json` 输出 JSON；`-pkgs` 列出每个模块的全部包和每个包所在的层 |
+| `fathomctl diff -repo <仓库> [-base <ref>] [-target <ref>]` | 比较两个版本的结构变化，默认 HEAD → 工作区 | 报告到标准输出；`-json <文件>` 写文件 |
+| `fathomctl serve [-repo <仓库>] [-addr <地址>] [-base <ref>] [-target <ref>]` | 起本地服务，默认 `127.0.0.1:8899` | 网页 |
+| `fathomctl view -repo <仓库> [-out <文件>] [-base <ref>] [-target <ref>]` | 生成一个自包含的 HTML 文件，双击就能看 | 文件，默认 `fathom.html`。只有图，不能点开代码 |
+| `fathomctl cache list` | 缓存在哪、多大、每个仓库有多少快照 | 终端 |
+| `fathomctl cache clean --repo <仓库> \| --all` | 删缓存 | 终端 |
+
+`arch -json` 的顶层字段：`repo`、`lang`、`module`；`bands` 是层（`index`，第 0 层是入口）；`groups` 是模块（`path` 是键、`display` 是显示名、`band` 是所在层、`min/max` 是层的范围、`packages` 是包路径、`inDegree/outDegree` 是被依赖和依赖的次数、`label/role/note` 是人写的标注）；`edges` 是模块间依赖（`from` 使用方、`to` 被使用方、`count` 是两边有导入关系的包的对数、`violation` 表示底层反过来依赖了更靠入口的模块、`mutual` 表示互相依赖）；`hubs` 是被依赖最多的包；`cycles` 是循环依赖的路径；`packages` 是每个包所在的层。
+
+`index -json` 输出的图只有五种节点（文件、包、类型、函数、方法）和四种边（包含、导入、调用、引用），字段定义在 [schema/graph.go](../schema/graph.go)。
+
+## HTTP 接口
+
+服务带 `-repo` 启动时，接口里的 `repo` 参数可以省略。返回文件和 diff 的接口是纯文本，其余是 JSON。
+
+| 接口 | 参数 | 返回 |
+|---|---|---|
+| `GET /api/repo` | `repo` | 仓库信息：`path`、`name`、`branch`、`head`、`changed`（未提交的文件数）、`lang`（当前用的语言）、`langs`（所有可选语言）、`langAuto`（自动认出来的语言）、`langConfigured`（配置里写的）、`langError`、`local` 和 `remote`（分支）、`tags` |
+| `GET /api/log` | `repo`、`ref`（看哪个分支的历史）、`skip`、`n`（一页几条，最多 200） | 提交列表，每条有 `hash`、`short`、`head`、`branches`、`tags`、`author`、`time`、`subject` |
+| `GET /api/listdir` | `path`（目录，支持 `~`） | 这个目录下的子目录：`name`、`path`、`repo`（是不是 git 仓库）。用来让用户挑仓库 |
+| `GET /api/file` | `repo`、`path`（相对仓库根）、`ref`（读这个版本）或 `target` | 文件内容 |
+| `GET /api/diff` | `repo`、`path`、`base`、`target` | 这个文件在这次对比里的 unified diff |
+| `POST /api/annotate` | `repo`；请求体 `{"kind":"group","key":"<分组路径>","field":"label","value":"<内容>"}` | 把一处标注写进 `.fathom/architecture.yaml`。`kind` 是 `group` 或 `band`；`field` 是 `label`、`role` 或 `note`；`band` 的 `key` 是层号 |
+| `POST /api/config` | `repo`；请求体 `{"lang":"go"}` | 写 `.fathom/config.yaml`。`lang` 是 `auto` 或空表示删掉这项，回到自动识别 |
+
+## 仓库里的配置文件
+
+两个文件都放在仓库的 `.fathom/` 目录下，都进版本库，团队共享。没有它们 fathom 一样能用，只是层和模块只有路径，没有名字。
+
+`.fathom/config.yaml`，指定语言：
+
+```yaml
+lang: go
+```
+
+`.fathom/architecture.yaml`，给人读的名字。层的键是层号；模块的键是分组路径，以 `fathomctl arch -json` 里的 `groups[].path` 为准：
+
+```yaml
+bands:
+  "0": 命令行入口
+  "11": 领域模型
+groups:
+  internal/app:
+    label: 应用编排
+    role: 把领域对象组织成一次用例
+    note: 这一层不应该直接依赖 cmd
+  "internal/app#5":
+    label: 轮次编排
+```
+
+带 `#` 的分组是自动拆出来的：一个目录里的包依赖方向不一致时，fathom 会把它按层拆成几片。代码变了拆法可能跟着变，这类键会比普通目录不稳定一些。个人备注不想提交的话，可以放在用户配置目录下的 `fathom/annotations/<仓库散列>.yaml`（macOS 在 `~/Library/Application Support/`，Linux 在 `~/.config/`），格式相同，会覆盖仓库级的同名标注。
+
+## 缓存
+
+索引结果存在用户缓存目录，不在仓库里：macOS 是 `~/Library/Caches/fathom`，Linux 是 `~/.cache/fathom`，Windows 是 `%LocalAppData%\fathom`。环境变量 `FATHOM_CACHE_DIR` 能改位置，Agent 和 CI 的 home 目录经常是临时的，建议指到一个稳定的地方。
+
+```bash
+fathomctl cache list
+fathomctl cache clean --repo /path/to/repo
+fathomctl cache clean --all
+```
+
+快照键只看 git 状态。升级 fathom 之后，如果索引结果的表达方式变了，旧快照不会自动失效，用 `cache clean` 或 `index -rebuild` 重建一次。
+
+## 限制和已知问题
+
+- 对比的基线来自 git 历史。一个还没有任何提交的仓库只能看工作区的架构，没有「改了什么」。
+- 调用关系是按名字和写出来的类型解析的。Go 用的是完整的类型检查；JS/TS 和 Java 靠语法树加类型标注，推断出来的类型（`var`、泛型返回值、链式调用）不建调用边。
+- JS/TS 的路径别名只读仓库根目录那一份 `tsconfig.json`，每个子包各配一套别名的大仓库会漏。
+- 上千个模块的 monorepo 在架构图上一屏画不下。Agent 用 `arch` 读文本不受影响；页面上需要缩放。
+- 架构页只画包和包之间的导入关系。符号级的调用边在图数据里（`index -json`），不在页面上画。

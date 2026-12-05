@@ -1,0 +1,3 @@
+interface:
+  display_name: "Fathom"
+  short_description: "把代码仓库变成可下钻的架构地图，看懂模块分层与每次改动"

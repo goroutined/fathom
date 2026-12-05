@@ -1,0 +1,1806 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>fathom</title>
+<style>
+  :root {
+    --bg: #fbfbfa;
+    --panel: #ffffff;
+    --line: #e4e4e1;
+    --text: #1c1c1a;
+    --muted: #7a7a75;
+    --node: #eef4fb;
+    --node-line: #b9d0ea;
+    --changed: #fdebd8;
+    --changed-line: #e8a45c;
+    --edge: #c8c8c3;
+    --edge-hot: #e8a45c;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 13px/1.5 -apple-system, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  }
+  header {
+    padding: 12px 20px;
+    border-bottom: 1px solid var(--line);
+    background: var(--panel);
+  }
+  h1 { margin: 0; font-size: 14px; font-weight: 600; letter-spacing: .2px; }
+  .summary { margin-top: 3px; color: var(--muted); font-size: 14px; }
+  .head-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .hdr-sel {
+    font: 13px/1.4 -apple-system, "PingFang SC", system-ui, sans-serif; color: var(--text);
+    padding: 3px 6px; border: 1px solid var(--line); border-radius: 5px; background: #fff; max-width: 360px;
+  }
+  .hdr-sel:hover { border-color: var(--node-line); }
+  .cache { margin-left: auto; color: var(--muted); font: 12.5px/1.4 ui-monospace, "SF Mono", Menlo, monospace; }
+  .home-link { font-size: 13px; color: #2c5f94; cursor: pointer; }
+  .home-link:hover { text-decoration: underline; }
+  .cmp { color: var(--muted); font-size: 13px; }
+  .inline-input { font: 13px/1.4 ui-monospace, "SF Mono", Menlo, monospace; padding: 3px 6px; border: 1px solid #2c5f94; border-radius: 5px; width: 300px; color: var(--text); }
+  .inline-edit {
+    position: absolute; z-index: 20;
+    font: 13px/1.4 ui-monospace, "SF Mono", Menlo, monospace; padding: 2px 6px;
+    border: 1px solid #2c5f94; border-radius: 4px; background: #fff; color: var(--text);
+  }
+  .summary a { color: #2c5f94; cursor: pointer; }
+  /* 切仓库、切对比要跳页面，服务端可能要索引几秒。盖一层转圈，别让人以为没反应 */
+  .loading {
+    position: fixed; inset: 0; z-index: 100; display: none; align-items: center; justify-content: center; gap: 12px;
+    background: rgba(251,251,250,.82); font-size: 15px; color: var(--text);
+  }
+  .loading.on { display: flex; }
+  .spin { width: 18px; height: 18px; border: 2px solid #b9d0ea; border-top-color: #2c5f94; border-radius: 50%; animation: spin .8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .crumb { font-size: 14px; color: var(--muted); font-family: ui-monospace, monospace; }
+  .crumb:empty { display: none; }
+  .crumb-item { color: #2c5f94; cursor: pointer; }
+  .crumb-item:hover { text-decoration: underline; }
+  .crumb-sep { margin: 0 6px; color: #c0c0bb; }
+  .crumb-cur { color: var(--text); font-weight: 600; }
+  main { display: flex; height: calc(100% - 63px); }
+  #stage { flex: 1; position: relative; overflow: hidden; cursor: grab; }
+  #stage.dragging { cursor: grabbing; }
+  #stage svg { display: block; width: 100%; height: 100%; }
+  #hint {
+    position: absolute; left: 14px; bottom: 12px;
+    color: var(--muted); font-size: 11px;
+    background: rgba(255,255,255,.85); padding: 3px 8px; border-radius: 4px;
+    pointer-events: none;
+  }
+  #legend {
+    position: absolute; right: 14px; top: 12px;
+    background: rgba(255,255,255,.92); border: 1px solid var(--line);
+    border-radius: 6px; padding: 8px 12px; font-size: 11px; color: var(--muted);
+  }
+  #legend span { display: inline-flex; align-items: center; margin-right: 14px; }
+  #legend i {
+    width: 10px; height: 10px; border-radius: 2px; margin-right: 5px;
+    display: inline-block; border: 1px solid var(--node-line); background: var(--node);
+  }
+  #legend i.changed { border-color: var(--changed-line); background: var(--changed); }
+
+  #panelResize {
+    width: 5px; flex: none; cursor: col-resize;
+    background: transparent; margin-left: -2px; margin-right: -2px; z-index: 5;
+    transition: background .15s;
+  }
+  #panelResize:hover { background: #b9d0ea; }
+  aside {
+    width: var(--panel-w, 360px); flex: none; overflow-y: auto;
+    background: var(--panel); border-left: 1px solid var(--line);
+    padding: 18px 20px 40px;
+  }
+  .empty { color: var(--muted); font-size: 14px; margin-top: 8px; }
+  .pkg-title {
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-size: 15px; color: var(--muted); word-break: break-all; line-height: 1.6;
+  }
+  .pkg-name { font-size: 18px; font-weight: 600; margin: 4px 0 2px; }
+  .role {
+    display: inline-block; margin-top: 6px; padding: 3px 9px; border-radius: 3px;
+    background: var(--changed); color: #9a5b17; border: 1px solid var(--changed-line);
+    font-size: 13.5px; line-height: 1.4;
+  }
+  .role:empty::before { content: attr(placeholder); color: #b0a08a; }
+  .note-box {
+    font-size: 14px; color: #4a5568; margin-top: 8px; line-height: 1.65;
+    border-left: 3px solid #e4e4e1; padding-left: 9px;
+  }
+  .note-box:empty::before { content: attr(placeholder); color: #b8b8b3; }
+  .block {
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 6px 10px 5px;
+    margin: 7px 0;
+    background: #fdfdfc;
+  }
+  .block h2 {
+    font-size: 13px; font-weight: 600; letter-spacing: .8px; text-transform: uppercase;
+    color: var(--muted); margin: 0 0 2px;
+  }
+  .block.important { background: #f7fafd; border-color: #cfdcec; }
+
+  /* 右侧每一块都能折叠：点标题折/展，状态按块的种类记，换包不丢 */
+  .sec > h2 { cursor: pointer; user-select: none; }
+  .sec > h2:hover { color: var(--text); }
+  .sec > h2.caret::before { content: '▾ '; color: #9aa5b1; font-size: 11px; }
+  .sec.folded > h2.caret::before { content: '▸ '; }
+  .sec.folded > .sec-body { display: none; }
+  .sec.plain > h2 { margin: 14px 0 6px; }
+  h2 {
+    font-size: 13px; font-weight: 600; letter-spacing: .8px; text-transform: uppercase;
+    color: var(--muted); margin: 14px 0 6px;
+  }
+  .row { display: flex; align-items: baseline; gap: 8px; padding: 0; font-size: 14px; line-height: 1.4; }
+  /* 名字太长不能撑破面板，要能折行；min-width:0 是让 flex 子项允许收缩 */
+  .row .name { min-width: 0; flex: 1 1 auto; }
+  .row .mark { width: 12px; flex: none; color: var(--muted); font-family: ui-monospace, monospace; }
+  .row .mark.add { color: #2c7a3f; }
+  .row .mark.del { color: #b03a2e; }
+  .row .mark.mod { color: #9a5b17; }
+  .row .kind {
+    width: 52px; flex: none; color: var(--muted);
+    font-family: ui-monospace, monospace; font-size: 13px;
+  }
+  .row .name {
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-size: 14px; word-break: break-all;
+  }
+  /* .note 同时用于「模块说明」和「行内计数」。
+     模块说明那个有 margin-top: 8px，行内计数不该继承，
+     否则 flex 行高会从 17.6 撑到 25.6，看起来像两倍行距。 */
+  .row .note { color: var(--muted); font-size: 13px; margin: 0 0 0 auto; flex: none; line-height: inherit; }
+  .row.orphan .name { color: #9a5b17; }
+  /* 变更标记：有文件级行数就按行数说 */
+  .badge {
+    flex: none; margin-left: 6px; padding: 0 5px; white-space: nowrap;
+    font: 12px/1.5 ui-monospace, monospace; color: #9a5b17;
+    background: var(--changed); border: 1px solid var(--changed-line); border-radius: 3px;
+  }
+  /* 变更行能点：开了 diff 定位 */
+  .row.chg { cursor: pointer; border-radius: 3px; padding: 2px 5px; margin: 0 -5px; }
+  .row.chg:hover { background: #fff0e0; }
+  .row.chg:hover .name { color: #9a5b17; }
+  .sub-head {
+    font: 12.5px/1.5 ui-monospace, "SF Mono", Menlo, monospace;
+    color: var(--muted); margin: 6px 0 2px;
+  }
+  .counts { color: var(--muted); font-size: 13.5px; margin-top: 4px; }
+  .search {
+    width: 100%; padding: 6px 9px; margin-top: 10px;
+    border: 1px solid var(--line); border-radius: 5px; font-size: 13px;
+    background: var(--bg); color: var(--text); outline: none;
+  }
+  .search:focus { border-color: var(--node-line); }
+
+
+  /* 层带视图 */
+  .band-label-svg {
+    font-size: 11px; fill: var(--muted);
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  }
+  .band-edit-svg { cursor: pointer; }
+  .band-edit-svg:hover { fill: #2c5f94; text-decoration: underline; }
+  .pkg-name.editable {
+    border-bottom: 1px dashed #c9d6e4;
+    cursor: text;
+    padding-bottom: 1px;
+  }
+  .pkg-name.editable:hover { border-bottom-color: #2c5f94; }
+  .pkg-name.editable:focus {
+    outline: none;
+    border-bottom: 1px solid #2c5f94;
+    background: #f4f8fc;
+  }
+  .grp-svg rect { fill: #f4f6f9; stroke: #d8dde5; stroke-width: 1; }
+  .grp-svg.changed rect { fill: var(--changed); stroke: var(--changed-line); stroke-width: 1.4; }
+  .grp-svg:hover rect { stroke: #4a7fb5; stroke-width: 1.8; }
+  .grp-svg.dim { opacity: .16; }
+  .grp-name-svg {
+    font-size: 13px; font-weight: 600; fill: var(--text); pointer-events: none;
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  }
+  .grp-sub-svg { font-size: 10px; fill: var(--muted); pointer-events: none; }
+  .grp-svg.changed .grp-sub-svg { fill: #9a5b17; }
+  .dep-svg { fill: none; stroke: #b9c6d6; stroke-width: 1.2; opacity: .85; }
+  .dep-svg.bad { stroke: var(--cycle); stroke-dasharray: 4 3; }
+  .dep-svg.mutual { stroke: #c0392b; stroke-width: 2; stroke-dasharray: 6 3; }
+  .dep-svg.dim { opacity: .1; }
+  .note { font-size: 14px; color: var(--muted); margin-top: 8px; line-height: 1.6; }
+  .grp-svg.sel rect { fill: #d6e6f7; stroke: #2c5f94; stroke-width: 2.6; }
+  .grp-svg.sel .grp-name-svg { fill: #14395e; }
+  .grp-svg.sel .grp-sub-svg { fill: #3d6b96; }
+  .sel-bar-svg { fill: #2c5f94; }
+  .grp-arrow-svg { font-size: 13px; fill: var(--muted); }
+  .dep-svg.rev { stroke-dasharray: 3 2; }
+  .back-btn-svg { cursor: pointer; }
+  .back-btn-svg rect { fill: #fff; stroke: var(--line); }
+  .back-btn-svg text { font-size: 12px; fill: var(--text); }
+  .actions { margin-top: 12px; }
+  .actions button {
+    font-size: 12px; padding: 5px 12px; border-radius: 5px; cursor: pointer;
+    background: #fff; border: 1px solid var(--node-line); color: #2c5f94;
+  }
+  .actions button:hover { background: #eef4fb; }
+  .more {
+    font-size: 13px; color: #2c5f94; cursor: pointer; padding: 4px 0;
+  }
+  .more:hover { text-decoration: underline; }
+  /* 包列表要点击，热区给大一点：上下各多 3px，整行都好点 */
+  .pkg-link {
+    cursor: pointer; border-radius: 3px;
+    padding: 4px 5px; margin: 0 -5px;
+    transition: background .1s;
+  }
+  .block.important .row { line-height: 1.6; }
+  .pkg-link:hover { background: #e6effa; }
+  .pkg-link:hover .name { color: #2c5f94; }
+  .pkg-link .name::after {
+    content: ' ↗'; color: #b9c6d6; font-size: 10px;
+  }
+  .dir-head {
+    font-size: 13px; color: var(--muted); margin: 8px 0 2px;
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  }
+  .note.file { font-family: ui-monospace, monospace; font-size: 11px; }
+  .note.warn { color: #c0392b; font-weight: 600; }
+
+  /* 符号胶囊 */
+  .chips { display: flex; flex-wrap: wrap; gap: 5px; }
+  .chip {
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-size: 13.5px; line-height: 1.5; padding: 3px 8px;
+    background: #eef2f7; color: #2d3748; border-radius: 3px;
+    cursor: pointer; border: 1px solid transparent;
+    max-width: 100%; overflow: hidden; text-overflow: ellipsis;
+  }
+  .chip.exp { background: #e3ecf7; border-color: #c9dcf0; }
+  .chip:hover { background: #dae8fc; border-color: #9dc0e8; }
+  /* 本次改过的符号：左侧一道橙色，和变更行对得上 */
+  .chip.chg { border-color: var(--changed-line); box-shadow: inset 3px 0 0 var(--changed-line); }
+  /* 方法按类型聚合：类型一行，它的方法缩进挂在下面 */
+  .type-row { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 4px; }
+  .methods { display: flex; flex-wrap: wrap; gap: 5px; margin: 2px 0 4px 14px; }
+  .methods .chip { background: #f4f6f9; color: #4a5568; font-size: 13px; }
+  .type-row .sub-head { margin: 0; }
+
+  /* 聚焦视图 */
+  .focus-center-svg rect { fill: #e3ecf7; stroke: #2c5f94; stroke-width: 2; }
+  .focus-center-svg.changed rect { fill: var(--changed); stroke: var(--changed-line); }
+  .focus-name-svg { font-size: 13px; font-weight: 600; fill: var(--text); font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+  .focus-sub-svg { font-size: 11px; fill: var(--muted); }
+  .focus-center-svg.changed .focus-sub-svg { fill: #9a5b17; }
+  .focus-group-svg > rect:first-child { fill: #fbfcfd; stroke: #dbe2ea; pointer-events: none; }
+  .focus-ghead-svg { fill: #e9eff7; pointer-events: none; }
+  .focus-gname-svg { font-size: 13.5px; font-weight: 700; fill: #1c1c1a; font-family: ui-monospace, monospace; }
+  .focus-gcount-svg { font-size: 12.5px; fill: #4a5568; }
+  .focus-item-svg {
+    font-size: 12.5px; fill: #6b7280;
+    font-family: ui-monospace, monospace;
+    cursor: pointer;
+    pointer-events: all;
+  }
+  .focus-item-svg:hover { fill: #2c5f94; text-decoration: underline; }
+  .focus-pill-svg { fill: var(--changed); stroke: var(--changed-line); }
+  .focus-item-svg.changed { fill: #8a4d10; font-weight: 600; }
+
+  /* 文件窗口：打开时地图让位，左边看文件，右边详情列表当目录；关掉地图原样回来 */
+  .code-pane {
+    display: none; flex: 1 1 auto; min-width: 0;
+    flex-direction: column; background: #fff;
+  }
+  .code-pane.on { display: flex; }
+  /* 地图藏起来，右栏和它的拖动条留着 */
+  #codePane.on + #stage { display: none; }
+  .code-head {
+    height: 40px; flex: none;
+    background: #fff; border-bottom: 1px solid var(--line);
+    display: flex; align-items: center; padding: 0 12px; gap: 10px;
+  }
+  #codeTitle {
+    flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 13px; color: var(--text);
+  }
+  .code-head button {
+    margin-left: auto; border: none; background: none; font-size: 20px;
+    cursor: pointer; color: var(--muted); line-height: 1;
+  }
+  .code-head button:hover { color: var(--text); }
+  /* 两栏并排：左 diff 右源码。没有改动的文件只留源码一栏 */
+  .code-cols { flex: 1 1 auto; min-height: 0; display: flex; }
+  .code-col { flex: 1 1 0; min-width: 0; display: none; flex-direction: column; }
+  .code-col.on { display: flex; }
+  .code-col.diff { flex: 0 0 var(--diff-w, 46%); }
+  .col-head {
+    height: 30px; flex: none; display: flex; align-items: center; gap: 10px; padding: 0 14px;
+    background: var(--bg); border-bottom: 1px solid var(--line);
+    font: 12.5px/1 ui-monospace, "SF Mono", Menlo, monospace; color: var(--muted);
+    white-space: nowrap; overflow: hidden;
+  }
+  .col-head b { color: var(--text); font-weight: 600; flex: none; }
+  .col-head span { overflow: hidden; text-overflow: ellipsis; }
+  .col-body {
+    flex: 1 1 auto; min-height: 0; position: relative;
+    margin: 0; padding: 10px 14px 24px; overflow: auto;
+    background: #fff; font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-size: 12.5px; line-height: 1.65; white-space: pre;
+  }
+  #colSplit { display: none; width: 5px; flex: none; cursor: col-resize; transition: background .15s; }
+  #colSplit.on { display: block; }
+  #colSplit:hover { background: #b9d0ea; }
+  /* diff 栏里的行能点：点了源码跳到对应行 */
+  .code-col.diff .dl { cursor: pointer; }
+  .code-col.diff .dl:hover { background: #fff3e3; }
+  .col-body .ln { color: #b0b0ab; display: inline-block; width: 3.2em; text-align: right; margin-right: 1.2em; user-select: none; }
+  .col-body .dl { display: block; padding: 0 6px; margin: 0 -6px; }
+  .col-body .dl.hl { background: #fdedcd; }
+  /* 点选的 diff 行。类名带 picked，不和别的 .sel 撞 */
+  .col-body .dl.picked { outline: 2px solid var(--changed-line); outline-offset: -2px; }
+  /* diff 行：符号和颜色一起用，不靠颜色单独表意 */
+  .col-body .dl.meta { color: #9aa5b1; }
+  .col-body .dl.hunk { background: #e3ecf7; color: #2c5f94; font-weight: 600; }
+  .col-body .dl.hunk.target { outline: 2px solid var(--changed-line); outline-offset: -2px; }
+  .col-body .dl.add { background: #e9f7ec; color: #1f5b2e; }
+  .col-body .dl.del { background: #fdecea; color: #8a2a20; }
+  .col-body .ln2 { color: #b0b0ab; display: inline-block; width: 3.4em; text-align: right; margin-right: .6em; user-select: none; }
+  .col-body .empty-diff { color: var(--muted); padding: 12px 0; }
+  /* 语法高亮：颜色只做辅助，关键字加粗，注释变灰 */
+  .tk-c { color: #8a919a; font-style: italic; }
+  .tk-s { color: #2e7d6b; }
+  .tk-k { color: #6b3fa0; font-weight: 600; }
+  .tk-n { color: #b4611a; }
+  .tk-t { color: #2c5f94; }
+  .tk-b { color: #7a4f9a; }
+  .tk-f { color: #1c4f7a; }
+  /* 右侧列表当目录：当前打开的那一行高亮 */
+  .row.chg.active, .chip.active { background: #fdebd8 !important; box-shadow: inset 3px 0 0 var(--changed-line); }
+</style>
+</head>
+<body>
+<div id="loading" class="loading"><div class="spin"></div><span id="loadingText">正在加载…</span></div>
+<header>
+  <div class="head-row">
+    <h1 id="title"></h1>
+    <a id="homeLink" class="home-link" title="回到首页，换一个仓库">换仓库</a>
+    <select id="repoSel" class="hdr-sel" title="最近打开的仓库"></select>
+    <span class="cmp">从</span>
+    <select id="baseSel" class="hdr-sel" title="基线：改动之前的版本"></select>
+    <span class="cmp">到</span>
+    <select id="targetSel" class="hdr-sel" title="目标：改动之后的版本"></select>
+    <input id="inlineInput" class="inline-input" style="display:none">
+    <span id="cacheInfo" class="cache"></span>
+  </div>
+  <div class="summary" id="summary"></div>
+</header>
+<main>
+  <section id="codePane" class="code-pane">
+    <div class="code-head">
+      <span id="codeTitle"></span>
+      <button id="codeClose" aria-label="关闭" title="关闭（Esc），地图回来">×</button>
+    </div>
+    <div class="code-cols">
+      <div class="code-col on">
+        <div class="col-head" id="srcHead"></div>
+        <pre class="col-body" id="srcBody"></pre>
+      </div>
+      <div id="colSplit" title="拖动调整两栏宽度"></div>
+      <div id="diffCol" class="code-col diff">
+        <div class="col-head" id="diffHead"></div>
+        <pre class="col-body" id="diffBody"></pre>
+      </div>
+    </div>
+  </section>
+  <div id="stage">
+    <svg id="svg"></svg>
+    <div id="legend">
+      <span><i></i>包</span>
+      <span><i class="changed"></i>有变更</span>
+      <span>箭头 = 依赖方向</span>
+    </div>
+    <div id="hint">滚轮缩放 · 拖拽平移 · 点击模块下钻 · 右侧点文件或符号在左栏看代码</div>
+  </div>
+  <div id="panelResize" title="拖动调整宽度"></div>
+  <aside id="panel">
+    <input class="search" id="search" placeholder="搜索包或符号…">
+    <div class="empty" id="panelBody">点击一个包查看详情</div>
+  </aside>
+</main>
+
+<script type="application/json" id="fathom-data">__DATA__</script>
+<script>
+window.__errs = [];
+window.addEventListener('error', e => window.__errs.push(String(e.message) + ' @' + e.lineno));
+const DATA = JSON.parse(document.getElementById('fathom-data').textContent);
+
+const len = a => (a || []).length;
+const MOD = DATA.module || '';
+const symbolsByPkg = DATA.symbols || {};
+const A = DATA.arch || { bands: [], groups: [], edges: [], hubs: [], cycles: [] };
+
+const symbolById = new Map();
+Object.entries(symbolsByPkg).forEach(([pkg, list]) => {
+  list.forEach(s => {
+    const id = s.id || (s.kind + ':' + pkg + '.' + (s.recv ? s.recv + '.' : '') + s.name);
+    symbolById.set(id, { ...s, pkg });
+  });
+});
+
+// 包级依赖，模块视图要用
+const pkgDeps = new Map();   // pkg -> [pkg]
+const pkgRev = new Map();
+(DATA.imports || []).forEach(e => {
+  if (!pkgDeps.has(e.from)) pkgDeps.set(e.from, []);
+  pkgDeps.get(e.from).push(e.to);
+  if (!pkgRev.has(e.to)) pkgRev.set(e.to, []);
+  pkgRev.get(e.to).push(e.from);
+});
+
+const changedPkg = new Map();
+(DATA.diff && DATA.diff.Packages ? DATA.diff.Packages : []).forEach(p => {
+  const t = len(p.Added) + len(p.Removed) + len(p.Modified) +
+            len(p.NewImports) + len(p.GoneImports);
+  if (t > 0) changedPkg.set(p.Pkg, p);
+});
+
+// 文件级变更：git 说哪些文件动了。符号级只看结构（增删符号、换文件），
+// 改函数体这种在图上没有痕迹，但对 review 来说恰恰是最常见的改动，两层要合起来看。
+const fileChanges = DATA.changes || [];
+const filesByPkg = new Map();
+fileChanges.forEach(c => {
+  if (!c.pkg) return;
+  if (!filesByPkg.has(c.pkg)) filesByPkg.set(c.pkg, []);
+  filesByPkg.get(c.pkg).push(c);
+});
+// 本次改过的符号，按节点 ID 记，符号胶囊据此标橙
+const changedSym = new Set();
+changedPkg.forEach(p => {
+  (p.Added || []).concat(p.Modified || []).forEach(x => changedSym.add(x.Node.id));
+});
+function pkgChanged(p) { return changedPkg.has(p) || filesByPkg.has(p); }
+// 变更标记：有文件就按行数说（+a −d）；没有 git 信息时退回符号数
+function changeBadge(p) {
+  const fs = filesByPkg.get(p);
+  if (fs && fs.length) {
+    let a = 0, d = 0;
+    fs.forEach(c => { if (c.add >= 0) a += c.add; if (c.del >= 0) d += c.del; });
+    return '+' + a + ' −' + d;
+  }
+  const s = changedPkg.get(p);
+  return s ? '+' + len(s.Added) + ' ~' + len(s.Modified) + ' −' + len(s.Removed) : '';
+}
+
+(A.groups || []).forEach(g => {
+  g.changed = (g.packages || []).filter(p => pkgChanged(p)).length;
+});
+// 包 -> 所属模块，聚焦视图按这个分组
+const moduleOfPkg = new Map();
+(A.groups || []).forEach(g => (g.packages || []).forEach(p => moduleOfPkg.set(p, g)));
+
+// 相对模块的短路径
+function rel(pkg) {
+  return MOD && pkg.startsWith(MOD + '/') ? pkg.slice(MOD.length + 1) : pkg;
+}
+
+// ---------- 状态 ----------
+let mode = 'arch';          // 'arch' | 'focus'
+let currentGroup = null;    // 模块视图当前组
+let selectedGroup = null;   // 架构视图选中的组
+let selectedPkg = null;     // 模块视图选中的包
+let expandedDeps = new Set(); // 已展开的依赖列表
+
+// ---------- 画布 ----------
+const svg = document.getElementById('svg');
+const NS = 'http://www.w3.org/2000/svg';
+svg.innerHTML = `
+  <defs>
+    <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--edge)"></path>
+    </marker>
+    <marker id="ar-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--cycle)"></path>
+    </marker>
+  </defs>
+  <g id="world">
+    <g id="links"></g>
+    <g id="boxes"></g>
+  </g>
+`;
+const gLinks = svg.querySelector('#links');
+const gBoxes = svg.querySelector('#boxes');
+
+let width = 800, height = 500;
+
+function curve(x1, y1, x2, y2) {
+  const my = (y1 + y2) / 2;
+  return `M ${x1} ${y1} C ${x1} ${my}, ${x2} ${my}, ${x2} ${y2}`;
+}
+// 右侧的每一块都能折叠。状态按「块的种类」记而不是按包记：
+// 在一个包上把「依赖」折起来，换到别的包多半也不想看。
+const folded = new Set();
+function sec(id, title, inner, cls) {
+  const off = folded.has(id) ? ' folded' : '';
+  return '<div class="sec ' + (cls || '') + off + '" data-sec="' + esc(id) + '"><h2 class="caret">' + esc(title) + '</h2><div class="sec-body">' + inner + '</div></div>';
+}
+// 把一组内容包成带边框的块，标题在块内。标题末尾的计数不进折叠 key。
+function blk(title, inner, important) {
+  return sec('blk:' + title.replace(/\s*·.*$/, ''), title, inner, 'block' + (important ? ' important' : ''));
+}
+
+function esc(s) {
+  return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+}
+function clearCanvas() { gLinks.innerHTML = ''; gBoxes.innerHTML = ''; }
+
+// ---------- 架构视图 ----------
+const BOX_W = 182, BOX_H = 48, BOX_GAP = 26, BAND_H = 104, PAD = 40, LABEL_W = 96;
+
+function renderArch() {
+  clearCanvas();
+  const K = A.bands.length;
+  if (!K) return;
+
+  A.bands.forEach(b => {
+    b.groups = A.groups.filter(g => g.band === b.index).sort((x, y) => x.path.localeCompare(y.path));
+  });
+  const maxPerBand = Math.max(...A.bands.map(b => b.groups.length));
+  width = Math.max(760, LABEL_W + maxPerBand * BOX_W + (maxPerBand - 1) * BOX_GAP + PAD * 2);
+  height = Math.max(400, K * BAND_H + PAD * 2);
+
+  A.bands.forEach(b => {
+    const n = b.groups.length;
+    const total = n * BOX_W + (n - 1) * BOX_GAP;
+    const x0 = LABEL_W + (width - LABEL_W - total) / 2;
+    const y = PAD + b.index * BAND_H;
+    b.groups.forEach((g, i) => { g.x = x0 + i * (BOX_W + BOX_GAP); g.y = y; });
+  });
+
+  // 带标签：可点，点了弹输入框改名，写回仓库
+  A.bands.forEach(b => {
+    const t = document.createElementNS(NS, 'text');
+    t.setAttribute('x', 8);
+    t.setAttribute('y', PAD + b.index * BAND_H + BOX_H / 2 + 4);
+    t.setAttribute('class', 'band-label-svg band-edit-svg');
+    t.textContent = b.label || ('第 ' + b.index + ' 层');
+    t.addEventListener('click', () => editBandLabel(b, t));
+    gBoxes.appendChild(t);
+  });
+
+  // 边
+  const byPath = new Map(A.groups.map(g => [g.path, g]));
+  A.edges.forEach(e => {
+    const a = byPath.get(e.from), b = byPath.get(e.to);
+    if (!a || !b) return;
+    const p = document.createElementNS(NS, 'path');
+    p.setAttribute('d', curve(a.x + BOX_W / 2, a.y + BOX_H, b.x + BOX_W / 2, b.y));
+    p.setAttribute('class', 'dep-svg' + (e.mutual ? ' mutual' : (e.violation ? ' bad' : '')));
+    p.setAttribute('stroke-width', Math.min(6, 1 + Math.log2(e.count + 1) * 1.1));
+    p.setAttribute('marker-end', (e.mutual || e.violation) ? 'url(#ar-bad)' : 'url(#ar)');
+    if (e.mutual) p.setAttribute('marker-start', 'url(#ar-bad)');
+    p.dataset.from = e.from;
+    p.dataset.to = e.to;
+    gLinks.appendChild(p);
+  });
+
+  // 组
+  A.groups.forEach(g => {
+    const el = document.createElementNS(NS, 'g');
+    el.setAttribute('class', 'grp-svg' + (g.changed ? ' changed' : ''));
+    el.setAttribute('transform', `translate(${g.x},${g.y})`);
+    el.dataset.path = g.path;
+
+    const box = document.createElementNS(NS, 'rect');
+    box.setAttribute('width', BOX_W);
+    box.setAttribute('height', BOX_H);
+    box.setAttribute('rx', 6);
+    el.appendChild(box);
+
+    // 名字拆两行：第一行短名，第二行父路径。
+    // 一行放不下 internal/app/turnadapter/event 这种，截断又会丢掉最有信息量的那段。
+    const full = g.label || g.display || g.path;
+    const slash = full.lastIndexOf('/');
+    const head = slash >= 0 ? full.slice(slash + 1) : full;
+    const parent = slash >= 0 ? full.slice(0, slash) : '';
+
+    const name = document.createElementNS(NS, 'text');
+    name.setAttribute('x', 12);
+    name.setAttribute('y', 19);
+    name.setAttribute('class', 'grp-name-svg');
+    name.textContent = head.length > 24 ? head.slice(0, 23) + '…' : head;
+    el.appendChild(name);
+
+    const sub = document.createElementNS(NS, 'text');
+    sub.setAttribute('x', 12);
+    sub.setAttribute('y', 36);
+    sub.setAttribute('class', 'grp-sub-svg');
+    let subText = '';
+    if (parent) subText += parent + ' · ';
+    subText += len(g.packages) + ' 包';
+    if (g.changed) subText += ' · ' + g.changed + ' 变更';
+    sub.textContent = subText.length > 32 ? subText.slice(0, 31) + '…' : subText;
+    el.appendChild(sub);
+
+    // 悬浮显示完整路径
+    const tip = document.createElementNS(NS, 'title');
+    tip.textContent = full;
+    el.appendChild(tip);
+
+    // 展开箭头
+    if (g.path === selectedGroup) {
+      const bar = document.createElementNS(NS, 'rect');
+      bar.setAttribute('x', 0);
+      bar.setAttribute('y', 0);
+      bar.setAttribute('width', 4);
+      bar.setAttribute('height', BOX_H);
+      bar.setAttribute('class', 'sel-bar-svg');
+      el.appendChild(bar);
+    }
+
+    const arrow = document.createElementNS(NS, 'text');
+    arrow.setAttribute('x', BOX_W - 12);
+    arrow.setAttribute('y', 22);
+    arrow.setAttribute('text-anchor', 'end');
+    arrow.setAttribute('class', 'grp-arrow-svg');
+    arrow.textContent = '▸';
+    el.appendChild(arrow);
+
+    gBoxes.appendChild(el);
+  });
+
+  applyFocusArch();
+}
+
+function applyFocusArch() {
+  const keep = new Set();
+  if (selectedGroup) {
+    keep.add(selectedGroup);
+    A.edges.forEach(e => {
+      if (e.from === selectedGroup) keep.add(e.to);
+      if (e.to === selectedGroup) keep.add(e.from);
+    });
+  }
+  gBoxes.querySelectorAll('.grp-svg').forEach(el => {
+    el.classList.toggle('dim', selectedGroup && !keep.has(el.dataset.path));
+    el.classList.toggle('sel', el.dataset.path === selectedGroup);
+  });
+  gLinks.querySelectorAll('.dep-svg').forEach(el => {
+    el.classList.toggle('dim', selectedGroup && el.dataset.from !== selectedGroup && el.dataset.to !== selectedGroup);
+  });
+}
+
+// render 只重画内容，不动视图。
+// 之前每次 render 都 fit()，点一下模块就跳回中心，用户拖过缩过全白费。
+// 需要重新适配的地方（初次加载、窗口变化、切换视图）自己调 fit。
+function render() {
+  if (mode === 'arch') renderArch();
+  else renderFocus();
+}
+
+// ---------- 聚焦视图 ----------
+// 只显示选中包和它的直接上下游，按模块分组。
+// 组内组外一视同仁，这样「对外依赖」才看得见。
+const FOCUS_BOX_W = 210;
+
+function renderFocus() {
+  clearCanvas();
+  const p = selectedPkg;
+  // 没有选中的包就回架构图。原来这里是跳到模块视图，
+  // 但模块视图已经砍了，引用它会让整个画布白掉。
+  if (!p) { mode = 'arch'; renderArch(); return; }
+
+  const outs = (pkgDeps.get(p) || []).slice().sort();
+  const ins = (pkgRev.get(p) || []).slice().sort();
+
+  const groupBy = list => {
+    const m = new Map();
+    list.forEach(x => {
+      const g = moduleOfPkg.get(x);
+      const key = g ? g.path : '(外部)';
+      if (!m.has(key)) m.set(key, { g, items: [] });
+      m.get(key).items.push(x);
+    });
+    return [...m.entries()].sort((a, b) => b[1].items.length - a[1].items.length);
+  };
+
+  const left = groupBy(ins);
+  const right = groupBy(outs);
+  const sideH = list => list.reduce((s, [, v]) => s + 40 + Math.min(v.items.length, 6) * 18 + 8, 0);
+  const h = Math.max(320, Math.max(sideH(left), sideH(right)) + PAD * 2 + 60);
+  width = Math.max(760, FOCUS_BOX_W * 2 + 460 + PAD * 2);
+  height = h;
+
+  // 面包屑：架构图 / 模块 / 当前包。前两段可点，跟返回按钮同一位置。
+  drawCrumb();
+
+  // 中心
+  const cx = width / 2 - 130, cy = height / 2 - 30;
+  const center = document.createElementNS(NS, 'g');
+  const changed = pkgChanged(p);
+  center.setAttribute('class', 'focus-center-svg' + (changed ? ' changed' : ''));
+  center.setAttribute('transform', `translate(${cx},${cy})`);
+  const sub = `${len(symbolsByPkg[p])} 符号 · 依赖 ${outs.length} · 被依赖 ${ins.length}` +
+    (changed ? ` · 变更 ${changeBadge(p)}` : '');
+  center.innerHTML = `<rect width="260" height="60" rx="6"></rect>
+    <text x="14" y="26" class="focus-name-svg">${esc(rel(p))}</text>
+    <text x="14" y="46" class="focus-sub-svg">${esc(sub)}</text>`;
+  gBoxes.appendChild(center);
+
+  // 两侧
+  const drawSide = (list, x, isLeft) => {
+    let y = PAD + 56;
+    list.forEach(([key, v]) => {
+      const bh = 40 + Math.min(v.items.length, 6) * 18 + 8;
+      const g2 = document.createElementNS(NS, 'g');
+      g2.setAttribute('class', 'focus-group-svg');
+      g2.setAttribute('transform', `translate(${x},${y})`);
+      // 标题带底色，和下面的包名拉开层次
+      // 用 createElementNS 逐个建，不用 innerHTML。
+      // innerHTML 在 SVG 里有时拿不到正确命名空间的元素，事件绑不上。
+      const addRect = (w, h, y, cls) => {
+        const r = document.createElementNS(NS, 'rect');
+        r.setAttribute('x', 0);
+        r.setAttribute('y', y);
+        r.setAttribute('width', w);
+        r.setAttribute('height', h);
+        r.setAttribute('rx', 5);
+        if (cls) r.setAttribute('class', cls);
+        r.setAttribute('pointer-events', 'none');
+        g2.appendChild(r);
+      };
+      const addText = (x, y, cls, text, pkg) => {
+        const t = document.createElementNS(NS, 'text');
+        t.setAttribute('x', x);
+        t.setAttribute('y', y);
+        t.setAttribute('class', cls);
+        // 包名太长会顶出分组框，截断加省略号，全名放悬停提示里
+        let label = text;
+        if (pkg) {
+          const maxW = FOCUS_BOX_W - 20;
+          if (measureText(label, { bold: pkgChanged(pkg) }) > maxW) {
+            while (label.length > 1 && measureText(label + '…', { bold: pkgChanged(pkg) }) > maxW) label = label.slice(0, -1);
+            label += '…';
+            const tip = document.createElementNS(NS, 'title');
+            tip.textContent = text;
+            t.appendChild(tip);
+          }
+        }
+        t.textContent = label;
+        if (pkg) {
+          t.setAttribute('data-pkg', pkg);
+          t.setAttribute('pointer-events', 'all');
+          t.style.cursor = 'pointer';
+          t.addEventListener('click', ev => {
+            ev.stopPropagation();
+            selectedPkg = pkg;
+            const gg = moduleOfPkg.get(pkg);
+            if (gg) currentGroup = gg;
+            render();
+            showPkg(pkg);
+          });
+        }
+        g2.appendChild(t);
+        if (pkg && pkgChanged(pkg)) {
+          t.setAttribute('class', cls + ' changed');
+          // 用 canvas 量宽度，不依赖布局时机：元素没进 DOM 时 getComputedTextLength 是 0
+          const w = measureText(label, { bold: true });
+          if (w > 0) {
+            const pill = document.createElementNS(NS, 'rect');
+            pill.setAttribute('x', 4);
+            pill.setAttribute('y', y - 13);
+            pill.setAttribute('width', Math.min(w + 12, FOCUS_BOX_W - 8));
+            pill.setAttribute('height', 18);
+            pill.setAttribute('rx', 4);
+            pill.setAttribute('class', 'focus-pill-svg');
+            pill.setAttribute('pointer-events', 'none');
+            // 文字先进组，胶囊才能插到它前面
+            g2.insertBefore(pill, t);
+          }
+        }
+      };
+
+      addRect(FOCUS_BOX_W, bh, 0, '');
+      addRect(FOCUS_BOX_W, 26, 0, 'focus-ghead-svg');
+      addText(10, 18, 'focus-gname-svg', v.g ? (v.g.label || v.g.display || v.g.path) : key);
+      addText(FOCUS_BOX_W - 10, 18, 'focus-gcount-svg', String(v.items.length));
+      // 有变更的排前面：review 时先看它们
+      const items = v.items.slice().sort((a, b) =>
+        (pkgChanged(b) - pkgChanged(a)) || a.localeCompare(b));
+      items.slice(0, 6).forEach((it, i) => {
+        addText(10, 43 + i * 18, 'focus-item-svg', rel(it), it);
+      });
+      if (v.items.length > 6) {
+        addText(10, 43 + 6 * 18, 'focus-item-svg', `…还有 ${v.items.length - 6} 个`);
+      }
+
+      // 连线
+      const path = document.createElementNS(NS, 'path');
+      const sx = isLeft ? x + FOCUS_BOX_W : x;
+      const tx = isLeft ? cx : cx + 260;
+      path.setAttribute('d', curve(sx, y + bh / 2, tx, cy + 30));
+      path.setAttribute('class', 'dep-svg' + (isLeft ? ' rev' : ''));
+      path.setAttribute('marker-end', isLeft ? '' : 'url(#ar)');
+      gLinks.appendChild(path);
+
+      gBoxes.appendChild(g2);
+      y += bh + 10;
+    });
+  };
+  drawSide(left, PAD, true);
+  drawSide(right, width - PAD - FOCUS_BOX_W, false);
+}
+
+// 量一段文字的像素宽度，不依赖布局时机：舞台隐藏时 getComputedTextLength 拿到的是 0。
+let measureCtx = null;
+function measureText(text, o) {
+  if (!measureCtx) measureCtx = document.createElement('canvas').getContext('2d');
+  o = o || {};
+  const family = o.mono === false
+    ? '-apple-system, "PingFang SC", system-ui, sans-serif'
+    : 'ui-monospace, "SF Mono", Menlo, monospace';
+  measureCtx.font = (o.bold ? '600 ' : '') + (o.size || 12.5) + 'px ' + family;
+  return measureCtx.measureText(text).width;
+}
+
+// ---------- 面包屑（画在 SVG 左上角）----------
+// 用 SVG 画是为了跟图一起缩放平移，位置永远在画布左上角。
+function drawCrumb() {
+  const y = PAD + 16;
+  let x = PAD;
+
+  const seg = (text, cls, onClick) => {
+    const t = document.createElementNS(NS, 'text');
+    t.setAttribute('x', x);
+    t.setAttribute('y', y);
+    t.setAttribute('class', cls);
+    t.textContent = text;
+    if (onClick) {
+      t.style.cursor = 'pointer';
+      t.addEventListener('click', onClick);
+    }
+    gBoxes.appendChild(t);
+    // 用实际渲染宽度排下一段，中英文混排猜不准
+    const w = measureText(text, { mono: false, size: 13, bold: cls === 'crumb-cur-svg' });
+    x += w;
+  };
+  const sep = () => {
+    const t = document.createElementNS(NS, 'text');
+    t.setAttribute('x', x);
+    t.setAttribute('y', y);
+    t.setAttribute('class', 'crumb-sep-svg');
+    t.textContent = ' / ';
+    gBoxes.appendChild(t);
+    x += 24;
+  };
+
+  seg('架构图', 'crumb-link-svg', () => {
+    mode = 'arch'; selectedGroup = null; render(); fit(); showEmpty('点击一个模块看详情');
+  });
+  sep();
+  const mod = currentGroup ? (currentGroup.label || currentGroup.display || currentGroup.path) : '…';
+  seg(mod, 'crumb-link-svg', () => {
+    mode = 'arch';
+    selectedGroup = currentGroup ? currentGroup.path : null;
+    render();
+    // 回架构图时把选中的模块滚到视野中间，不然点了像没反应
+    if (currentGroup) centerOnGroup(currentGroup.path);
+    if (currentGroup) showGroup(currentGroup);
+  });
+  sep();
+  seg(rel(selectedPkg), 'crumb-cur-svg', null);
+}
+
+// 把某个模块平移到画布中心，保持当前缩放
+function centerOnGroup(path) {
+  const g = A.groups.find(x => x.path === path);
+  if (!g) return;
+  const r = stage.getBoundingClientRect();
+  if (!r.width || !r.height) return;
+  view.x = r.width / 2 - (g.x + BOX_W / 2) * view.k;
+  view.y = r.height / 2 - (g.y + BOX_H / 2) * view.k;
+  applyView();
+}
+
+// ---------- 面板 ----------
+const panel = document.getElementById('panelBody');
+const panelTitle = document.getElementById('panelTitle');
+
+function showGroup(g) {
+  const ch = (g.packages || []).filter(p => pkgChanged(p));
+  const upstream = A.edges.filter(e => e.to === g.path);
+  const downstream = A.edges.filter(e => e.from === g.path);
+
+  let html = '';
+  html += `<div class="pkg-title">${esc(g.path)}</div>`;
+  const editable = (field, cls, val, ph) =>
+    `<div class="${cls} editable" contenteditable="true" spellcheck="false"
+      data-kind="group" data-key="${esc(g.path)}" data-field="${field}"
+      placeholder="${esc(ph)}" title="点这里编辑，失焦保存到仓库">${esc(val)}</div>`;
+
+  html += editable('label', 'pkg-name', g.label || g.display || g.path, '模块名');
+  html += editable('role', 'role', g.role || '', '一句话职责，点这里填');
+  html += `<div class="counts">${len(g.packages)} 个包 · 层 ${g.min}~${g.max} · 被依赖 ${g.inDegree} · 依赖 ${g.outDegree}</div>`;
+  html += editable('note', 'note-box', g.note || '', '详细说明（可选）：为什么这么分、有什么坑');
+
+  // 本次变更放在依赖前面：review 的时候最先要看的就是它。行能点，点了进包页。
+  if (ch.length) {
+    html += blk(`本次变更 · ${ch.length}`, pkgRows(ch), true);
+  }
+
+  const edgeBlock = (title, arr, mark, pick) => {
+    if (!arr.length) return;
+    let inner = '';
+    arr.forEach(e => {
+      const t = A.groups.find(x => x.path === pick(e));
+      const flag = e.mutual ? '<span class="note warn">互引</span>' : '';
+      inner += `<div class="row${e.mutual ? ' orphan' : ''}"><span class="mark">${mark}</span><span class="kind">组</span><span class="name">${esc(t ? (t.label || t.display || t.path) : pick(e))}</span>${flag}<span class="note">${e.count}</span></div>`;
+    });
+    html += blk(`${title} · ${arr.length}`, inner);
+  };
+  edgeBlock('被谁依赖', upstream, '↑', e => e.from);
+  edgeBlock('依赖谁', downstream, '↓', e => e.to);
+
+  // 包是这一屏最重要的：能点进去，所以单独成块并加重底色
+  html += sec('group:pkgs', `包 · ${len(g.packages)}`, pkgRows(g.packages || []), 'block important');
+
+  panel.innerHTML = html;
+  currentGroup = g;
+}
+
+// 包列表：按目录前缀分组，目录头下面放短名，改过的带变更数。
+// 架构页的「本次变更」和「包」两块共用，同一个包在两块里长得一样。
+function pkgRows(packages) {
+  const byDir = new Map();
+  packages.slice().sort().forEach(p => {
+    const r = rel(p);
+    const dir = r.includes('/') ? r.slice(0, r.lastIndexOf('/')) : '.';
+    if (!byDir.has(dir)) byDir.set(dir, []);
+    byDir.get(dir).push(p);
+  });
+  let html = '';
+  [...byDir.entries()].sort((a, b) => a[0].localeCompare(b[0])).forEach(([dir, list]) => {
+    html += `<div class="dir-head">${esc(dir === '.' ? '（根目录）' : dir)}</div>`;
+    list.forEach(p => {
+      const r = rel(p);
+      // 根目录下的包没有斜杠，dir 记成 '.'，此时短名就是它自己
+      const short = dir === '.' ? r : r.slice(dir.length + 1);
+      const c = pkgChanged(p);
+      const badge = c ? `<span class="badge">${esc(changeBadge(p))}</span>` : '';
+      html += `<div class="row pkg-link" data-pkg="${esc(p)}" title="${esc(r)}"><span class="mark${c ? ' mod' : ''}">${c ? '●' : '·'}</span><span class="kind">包</span><span class="name">${esc(short)}</span>${badge}</div>`;
+    });
+  });
+  return html;
+}
+
+function showPkg(p) {
+  const syms = symbolsByPkg[p] || [];
+  const d = changedPkg.get(p);
+  const fs = filesByPkg.get(p) || [];
+  let html = '';
+  html += `<div class="pkg-title">${esc(p)}</div>`;
+  html += `<div class="pkg-name">${esc(rel(p))}</div>`;
+  const badge = pkgChanged(p) ? ` · 变更 ${esc(changeBadge(p))}` : '';
+  html += `<div class="counts">${syms.length} 个符号 · 依赖 ${len(pkgDeps.get(p))} · 被依赖 ${len(pkgRev.get(p))}${badge}</div>`;
+
+  // 本次变更放最前面：文件级在前（git 看到的所有改动），符号级在后（结构上增删了什么）
+  if (fs.length || d) html += changeBlock(fs, d);
+
+  html += typeSection(syms);
+
+  const funcs = syms.filter(s => s.kind === 'func');
+  if (funcs.length) {
+    html += sec('pkg:func', `函数 · ${funcs.length}`, `<div class="chips">${funcs.map(f => chip(f)).join('')}</div>`, 'plain');
+  }
+
+  // 依赖列表放最后，超过 12 条就折叠
+  const listDeps = (title, arr, mark, key) => {
+    if (!arr.length) return;
+    const open = expandedDeps.has(key);
+    let inner = '';
+    const show = open ? arr : arr.slice(0, 12);
+    // 改过的包在依赖列表里也要认得出来
+    show.forEach(x => {
+      const c = pkgChanged(x);
+      inner += `<div class="row${c ? ' orphan' : ''}"><span class="mark${c ? ' mod' : ''}">${c ? '●' : mark}</span><span class="kind">包</span><span class="name">${esc(rel(x))}</span>${c ? `<span class="badge">${esc(changeBadge(x))}</span>` : ''}</div>`;
+    });
+    if (!open && arr.length > 12) {
+      inner += `<div class="more" data-rest="${esc(key)}">…还有 ${arr.length - 12} 个，点开展开</div>`;
+    }
+    html += blk(`${title} · ${arr.length}`, inner);
+  };
+  listDeps('依赖', (pkgDeps.get(p) || []).slice().sort(), '↓', 'deps');
+  listDeps('被依赖', (pkgRev.get(p) || []).slice().sort(), '↑', 'rev');
+
+  panel.innerHTML = html;
+  markActive();
+}
+
+// 符号胶囊。short 为 true 时只显示方法名，挂在类型行下面时用。
+// 本次改过的符号左侧带一道橙色。
+const chip = (s, short) => {
+  const label = short ? s.name : (s.recv ? s.recv + '.' + s.name : s.name);
+  const tip = (s.exported ? '导出 · ' : '') + (s.file || '') + (s.line ? ':' + s.line : '');
+  const id = s.id || (s.kind + ':' + s.pkg + '.' + (s.recv ? s.recv + '.' : '') + s.name);
+  const chg = changedSym.has(id) ? ' chg' : '';
+  return `<span class="chip${s.exported ? ' exp' : ''}${chg}" data-file="${esc(s.file || '')}" data-line="${s.line || 0}" title="${esc(tip)}">${esc(label)}</span>`;
+};
+
+// 类型是天然的分组：类型一行，它的方法挂在下面。找不到所属类型的方法单独放一堆。
+function typeSection(syms) {
+  const types = syms.filter(s => s.kind === 'type');
+  const methods = syms.filter(s => s.kind === 'method');
+  if (!types.length && !methods.length) return '';
+  const typeNames = new Set(types.map(t => t.name));
+  let inner = '';
+  types.forEach(t => {
+    const ms = methods.filter(m => m.recv === t.name);
+    inner += `<div class="type-row">${chip(t)}` +
+      (ms.length ? `<span class="sub-head">${ms.length} 个方法</span>` : '') + `</div>`;
+    if (ms.length) inner += `<div class="methods">${ms.map(m => chip(m, true)).join('')}</div>`;
+  });
+  const others = methods.filter(m => !typeNames.has(m.recv));
+  if (others.length) {
+    inner += `<div class="sub-head">其他方法 · ${others.length}</div><div class="chips">${others.map(m => chip(m)).join('')}</div>`;
+  }
+  return sec('pkg:type', `类型 · ${types.length} · 方法 · ${methods.length}`, inner, 'plain');
+}
+
+// 本次变更块：文件行点开看整个文件的 diff；符号行点开滚到该符号所在的 hunk。
+// 删除的符号行号是旧版本的，用 side=old 去旧版本那一侧找。
+function changeBlock(fs, d) {
+  let inner = '';
+  if (fs.length) {
+    inner += `<div class="sub-head">文件 · ${fs.length}</div>`;
+    fs.slice().sort((a, b) => a.path.localeCompare(b.path)).forEach(c => {
+      const mark = c.status === 'A' ? ['add', '+'] : c.status === 'D' ? ['del', '−'] : ['mod', '~'];
+      const num = c.add < 0 ? '二进制'
+        : c.status === 'A' ? `+${c.add}`
+        : c.status === 'D' ? `−${c.del}`
+        : `+${c.add} −${c.del}`;
+      inner += `<div class="row chg" data-file="${esc(c.path)}" title="${esc(c.path)}"><span class="mark ${mark[0]}">${mark[1]}</span><span class="kind">文件</span><span class="name">${esc(baseName(c.path))}</span><span class="note">${num}</span></div>`;
+    });
+  }
+  const rows = [];
+  // Go 的空切片序列化出来是 null，不能直接 forEach
+  // 包节点自己的增删不列：新包这件事由文件和符号已经说清楚了
+  const push = (list, cls, mark, side) => (list || []).forEach(x => {
+    if (x.Node.kind !== 'package') rows.push([cls, mark, x, side]);
+  });
+  push(d && d.Added, 'add', '+', 'new');
+  push(d && d.Modified, 'mod', '~', 'new');
+  push(d && d.Removed, 'del', '−', 'old');
+  if (rows.length) {
+    inner += `<div class="sub-head">符号 · ${rows.length}</div>`;
+    rows.forEach(([cls, mark, x, side]) => {
+      const pos = x.Node.position || {};
+      inner += `<div class="row chg" data-file="${esc(pos.file || '')}" data-line="${pos.line || 0}" data-side="${side}" title="${esc(chgNote(x) || '点开看 diff')}" ><span class="mark ${cls}">${mark}</span><span class="kind">${esc(x.Node.kind)}</span><span class="name">${esc(x.Node.recv ? x.Node.recv + '.' + x.Node.name : x.Node.name)}</span><span class="note">${esc(chgNote(x))}</span></div>`;
+    });
+  }
+  return blk(`本次变更 · ${fs.length} 个文件 · ${rows.length} 个符号`, inner, true);
+}
+
+function chgNote(x) {
+  if (x.Change === 'removed') return '旧版本';
+  const notes = [];
+  if (x.Change === 'modified') {
+    (x.Changed || []).forEach(f => notes.push({ exported: '导出属性变化', file: '换文件', recv: '接收者变化', attrs: '属性变化' }[f] || f));
+  } else if (x.Node.exported) {
+    notes.push('导出');
+  }
+  return notes.join('、');
+}
+
+function baseName(p) {
+  const i = p.lastIndexOf('/');
+  return i >= 0 ? p.slice(i + 1) : p;
+}
+
+function showEmpty(msg) {
+  panel.innerHTML = `<div class="empty">${msg}</div>`;
+}
+
+// ---------- 事件 ----------
+gBoxes.addEventListener('click', ev => {
+  const back = ev.target.closest('.back-btn-svg');
+  if (back) return;
+
+  // 面包屑上的文字单独处理，不参与下面的分组逻辑
+  if (ev.target.closest('.crumb-link-svg')) return;
+
+  // 聚焦视图里点上下游的包名，换中心
+  const item = ev.target.closest('.focus-item-svg');
+  // SVG 元素的 dataset 在某些浏览器里读不到，用 getAttribute 更稳
+  const pkgPath = item ? item.getAttribute('data-pkg') : null;
+  if (item && pkgPath) {
+    try {
+      selectedPkg = pkgPath;
+      // 顺着依赖走，模块上下文跟着换
+      const g = moduleOfPkg.get(selectedPkg);
+      if (g) currentGroup = g;
+      render();
+      showPkg(selectedPkg);
+    } catch (e) {
+      console.error('下钻失败', e);
+    }
+    return;
+  }
+
+  const pkgEl = ev.target.closest('.pkg');
+  if (pkgEl) {
+    selectedPkg = pkgEl.dataset.pkg;
+    mode = 'focus';
+    render();
+    fit();
+    showPkg(selectedPkg);
+    return;
+  }
+
+  const grpEl = ev.target.closest('.grp-svg');
+  if (grpEl) {
+    selectedGroup = selectedGroup === grpEl.dataset.path ? null : grpEl.dataset.path;
+    render();
+    if (selectedGroup) showGroup(A.groups.find(g => g.path === grpEl.dataset.path));
+    else showEmpty('点击一个模块看详情');
+  }
+});
+
+gBoxes.addEventListener('mouseover', ev => {
+  const pkgEl = ev.target.closest('.pkg');
+  if (pkgEl && !selectedPkg) showPkg(pkgEl.dataset.pkg);
+  const grpEl = ev.target.closest('.grp-svg');
+  if (grpEl && !selectedGroup) showGroup(A.groups.find(g => g.path === grpEl.dataset.path));
+});
+
+// 平移缩放
+const stage = document.getElementById('stage');
+let view = { x: 0, y: 0, k: 1 };
+const world = svg.querySelector('#world');
+function applyView() {
+  world.setAttribute('transform', `translate(${view.x},${view.y}) scale(${view.k})`);
+  syncInlineEdits();
+}
+// 缩放、平移、重新适配都会挪动层名，盖在它上面的就地编辑框要跟着走
+function syncInlineEdits() {
+  if (!stage) return;
+  stage.querySelectorAll('.inline-edit').forEach(inp => {
+    const t = inp._for;
+    if (!t || !t.isConnected) return;
+    placeInlineEdit(inp, t);
+  });
+}
+function placeInlineEdit(inp, textEl) {
+  const r = textEl.getBoundingClientRect(), sr = stage.getBoundingClientRect();
+  inp.style.left = (r.left - sr.left - 6) + 'px';
+  inp.style.top = (r.top - sr.top - 4) + 'px';
+}
+function fit() {
+  const r = stage.getBoundingClientRect();
+  if (!r.width || !r.height) return;
+  const k = Math.min(r.width / width, r.height / height, 1.6) * 0.95;
+  view.k = k;
+  view.x = (r.width - width * k) / 2;
+  view.y = (r.height - height * k) / 2;
+  applyView();
+}
+stage.addEventListener('wheel', ev => {
+  ev.preventDefault();
+  const r = stage.getBoundingClientRect();
+  const mx = ev.clientX - r.left, my = ev.clientY - r.top;
+  const oldK = view.k;
+  const k = Math.max(0.06, Math.min(4, oldK * (ev.deltaY > 0 ? 0.88 : 1.14)));
+  view.x = mx - (mx - view.x) * (k / oldK);
+  view.y = my - (my - view.y) * (k / oldK);
+  view.k = k;
+  applyView();
+}, { passive: false });
+
+// 拖动和点击要分开：拖动画布不该把聚焦取消掉。
+// 判据是位移超过 4px 才算拖，松手时没超过就当点击。
+let drag = null;
+stage.addEventListener('mousedown', ev => {
+  // 层名也要排除：松手时重画会把文字元素换掉，click 就落空了
+  if (ev.target.closest('.grp-svg') || ev.target.closest('.pkg') || ev.target.closest('.back-btn-svg') ||
+      ev.target.closest('.band-edit-svg') || ev.target.closest('.inline-edit')) return;
+  drag = { x: ev.clientX, y: ev.clientY, vx: view.x, vy: view.y, moved: false };
+  stage.classList.add('dragging');
+});
+window.addEventListener('mousemove', ev => {
+  if (!drag) return;
+  const dx = ev.clientX - drag.x, dy = ev.clientY - drag.y;
+  if (!drag.moved && Math.abs(dx) + Math.abs(dy) > 4) drag.moved = true;
+  if (!drag.moved) return;
+  view.x = drag.vx + dx;
+  view.y = drag.vy + dy;
+  applyView();
+});
+window.addEventListener('mouseup', () => {
+  if (!drag) return;
+  const wasClick = !drag.moved;
+  drag = null;
+  stage.classList.remove('dragging');
+  if (!wasClick) return;
+  // 只有架构图点空白才取消选中。包图点空白什么都不做——
+  // 要回去用左上角的面包屑，误触不该丢掉当前视图。
+  if (mode === 'arch') { selectedGroup = null; render(); showEmpty('点击一个模块看详情'); }
+});
+
+// 搜索
+document.getElementById('search').addEventListener('input', ev => {
+  const q = ev.target.value.trim().toLowerCase();
+  if (!q) { selectedGroup = null; selectedPkg = null; render(); return; }
+  if (mode === 'arch') {
+    const hit = A.groups.find(g =>
+      g.path.toLowerCase().includes(q) ||
+      (g.label || '').toLowerCase().includes(q) ||
+      (g.packages || []).some(p => p.toLowerCase().includes(q)));
+    if (hit) { selectedGroup = hit.path; render(); showGroup(hit); }
+  } else {
+    // 全局找包，找不到也不报错
+    let hit = null;
+    for (const g of A.groups) {
+      const f = (g.packages || []).find(p => p.toLowerCase().includes(q));
+      if (f) { hit = f; currentGroup = g; break; }
+    }
+    if (hit) { selectedPkg = hit; mode = 'focus'; render(); fit(); showPkg(hit); }
+  }
+});
+
+// ---------- 标题区：首页、仓库、从哪到哪、缓存 ----------
+// 仓库和对比的两端都是 URL 参数。下拉改了就跳 URL，所以任何一个状态都能当书签。
+const repoPath = DATA.repo || '';
+const PARAMS = DATA.params || { repo: repoPath };
+document.getElementById('title').textContent =
+  'fathom · ' + (repoPath.split('/').filter(Boolean).pop() || '');
+
+// 切仓库、切对比都是跳页面，服务端可能要索引几秒。跳之前先盖一层转圈，
+// 新页面一出来自然就盖掉了。
+function showLoading(msg) {
+  document.getElementById('loadingText').textContent = msg;
+  document.getElementById('loading').classList.add('on');
+}
+
+// 跳到一组新的 URL 参数。change 里值为 null 的删掉该参数，其他保留当前值。
+function go(change) {
+  const q = new URLSearchParams(location.search);
+  Object.keys(change).forEach(k => { if (change[k]) q.set(k, change[k]); else q.delete(k); });
+  showLoading(change.repo ? '正在打开仓库，第一次要索引几秒…' : '正在对比，第一次用到某个版本要索引几秒…');
+  // 等 50 毫秒再跳，保证转圈先画出来；这点延迟人感觉不到
+  setTimeout(() => { location.href = '/?' + q.toString(); }, 50);
+}
+
+document.getElementById('homeLink').addEventListener('click', () => {
+  showLoading('正在回首页…');
+  setTimeout(() => { location.href = '/?repo='; }, 50);
+});
+
+// 「其他…」不用浏览器弹窗：Codex 内置浏览器会把 prompt 拦掉，点了像没点。
+// 改成就地输入：下拉先藏起来，输入框出现在同一位置，回车生效，Esc 取消。
+const inlineInput = document.getElementById('inlineInput');
+function askInline(select, placeholder, current, onDone) {
+  select.style.display = 'none';
+  // 输入框挪到这个下拉旁边，顺序才对：从 [输入框] 到 [目标]
+  select.after(inlineInput);
+  inlineInput.style.display = '';
+  inlineInput.placeholder = placeholder;
+  inlineInput.value = current || '';
+  inlineInput.focus();
+  inlineInput.select();
+  let closed = false;
+  const finish = v => {
+    if (closed) return;
+    closed = true;
+    inlineInput.style.display = 'none';
+    select.style.display = '';
+    // 下拉退回当前值，不然会一直停在「其他…」上
+    select.value = current || '';
+    if (v !== null) onDone(v);
+  };
+  inlineInput.onblur = () => finish(null);
+  inlineInput.onkeydown = ev => {
+    if (ev.key === 'Enter') { ev.preventDefault(); finish(inlineInput.value.trim() || null); }
+    if (ev.key === 'Escape') { ev.preventDefault(); finish(null); }
+  };
+}
+
+const repoSel = document.getElementById('repoSel');
+(DATA.repos || []).forEach(rp => repoSel.add(new Option(rp.name, rp.path, false, rp.current)));
+repoSel.addEventListener('change', () => {
+  const v = repoSel.value;
+  if (v === repoPath) return;
+  // 换仓库不带基线：别的仓库未必有这个分支
+  go({ repo: v, base: null, target: null });
+});
+
+// 填一个「从 / 到」下拉：候选、当前值、末尾的「其他…」。当前值不在候选里就补一项。
+function fillSelect(sel, entries, cur, onOther) {
+  let listed = false;
+  (entries || []).forEach(e => { if (e.ref === cur) listed = true; sel.add(new Option(e.label, e.ref)); });
+  // 手选的 commit 是 40 位哈希，标签用前 8 位
+  if (cur && !listed) sel.add(new Option(/^[0-9a-f]{40}$/.test(cur) ? cur.slice(0, 8) : cur, cur));
+  sel.value = cur || '';
+  sel.add(new Option('其他…', '__other__'));
+  sel.addEventListener('change', () => {
+    const v = sel.value;
+    if (v === '__other__') { askInline(sel, '分支、tag、commit 都行', cur, onOther); return; }
+    if (v !== cur) go(sel === baseSel ? { base: v || null } : { target: v || null });
+  });
+}
+const baseSel = document.getElementById('baseSel');
+const targetSel = document.getElementById('targetSel');
+fillSelect(baseSel, DATA.refs, PARAMS.base || '', r => go({ base: r }));
+fillSelect(targetSel, DATA.targets, PARAMS.target || '', r => go({ target: r }));
+
+const cacheInfo = document.getElementById('cacheInfo');
+if (DATA.cache && DATA.cache.path) {
+  cacheInfo.textContent = '缓存 ' + DATA.cache.size;
+  cacheInfo.title = DATA.cache.path + '（fathomctl cache list 查看，cache clean 删除）';
+}
+
+// 层名就地改：在 SVG 文字的位置上盖一个输入框，回车保存、Esc 取消。不用弹窗。
+function editBandLabel(b, textEl) {
+  const r = textEl.getBoundingClientRect(), sr = stage.getBoundingClientRect();
+  const inp = document.createElement('input');
+  inp.className = 'inline-edit';
+  inp.value = b.label || '';
+  inp.placeholder = '这一层叫什么';
+  inp.style.width = Math.max(160, r.width + 60) + 'px';
+  inp._for = textEl;
+  stage.appendChild(inp);
+  placeInlineEdit(inp, textEl);
+  inp.focus();
+  inp.select();
+  let closed = false;
+  const finish = async save => {
+    if (closed) return;
+    closed = true;
+    inp.remove();
+    if (!save) return;
+    const v = inp.value.trim();
+    if (v === (b.label || '')) return;
+    await saveAnno('band', String(b.index), v);
+    b.label = v;
+    render();
+  };
+  inp.addEventListener('blur', () => finish(true));
+  inp.addEventListener('keydown', ev => {
+    if (ev.key === 'Enter') { ev.preventDefault(); inp.blur(); }
+    if (ev.key === 'Escape') { ev.preventDefault(); finish(false); }
+  });
+}
+
+// 接口都带上当前仓库和对比参数：服务不绑仓库，每次请求自己说清楚是哪个仓库
+function apiUrl(path, extra) {
+  const q = new URLSearchParams({ repo: repoPath });
+  Object.keys(extra || {}).forEach(k => { if (extra[k]) q.set(k, extra[k]); });
+  return path + '?' + q.toString();
+}
+const sum = [];
+sum.push(`${A.groups.length} 个模块 / ${A.bands.length} 层`);
+sum.push(`${Object.values(symbolsByPkg).reduce((s, l) => s + l.length, 0)} 个符号`);
+if (len(A.cycles)) sum.push(`${A.cycles.length} 个循环依赖`);
+const bad = (A.edges || []).filter(e => e.violation).length;
+if (bad) sum.push(`${bad} 条反向依赖`);
+const mutualPairs = new Set();
+(A.edges || []).filter(e => e.mutual).forEach(e => {
+  mutualPairs.add([e.from, e.to].sort().join('|'));
+});
+if (mutualPairs.size) sum.push(`${mutualPairs.size} 对模块互相引用`);
+if (DATA.diff) {
+  const pk = A.groups.filter(g => g.changed).length;
+  sum.push(`${pk} 个模块有变更`);
+} else if (DATA.baselineError || DATA.compareError) {
+  // 基线或目标建不起来（比如那个版本还没提交过代码）：地图照常看，只是没有对比
+  sum.push('没有对比：' + (DATA.compareError || DATA.baselineError));
+}
+const summaryEl = document.getElementById('summary');
+// 谁跟谁比写在最前面，用大白话；HEAD、分叉点是什么，悬停看
+if (DATA.compare && DATA.compare.text) sum.unshift(DATA.compare.text);
+summaryEl.textContent = sum.join(' · ');
+summaryEl.title = (DATA.compare && DATA.compare.tip) || '';
+if (PARAMS.target) {
+  const a = document.createElement('a');
+  a.textContent = ' ← 改回工作区';
+  a.title = '去掉 target 参数';
+  a.addEventListener('click', () => go({ target: null }));
+  summaryEl.appendChild(a);
+}
+
+// ---------- 标注保存 ----------
+// 乐观更新：先改本地数据并重画，再写文件。
+// 写失败只提示，不改回去——刷新页面会从文件重新加载。
+async function saveAnno(kind, key, value, field) {
+  try {
+    const res = await fetch(apiUrl('/api/annotate'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ kind, key, field, value })
+    });
+    if (!res.ok) throw new Error(await res.text());
+  } catch (e) {
+    alert('保存失败：' + e.message + '\n（需要用 fathomctl serve 打开）');
+  }
+}
+
+panel.addEventListener('focusout', ev => {
+  const el = ev.target.closest('.editable');
+  if (!el) return;
+  const next = el.innerText.trim();
+  const g = A.groups.find(x => x.path === el.dataset.key);
+  const field = el.dataset.field || 'label';
+  if (g && (g[field] || '') !== next) {
+    g[field] = next;
+    saveAnno('group', el.dataset.key, next, field);
+    // 只有改名字才影响图上的盒子
+    if (field === 'label') render();
+  }
+});
+// 回车结束编辑。note 是多行，回车应该换行，用失焦保存
+panel.addEventListener('keydown', ev => {
+  const el = ev.target.closest('.editable');
+  if (!el || ev.key !== 'Enter') return;
+  if (el.dataset.field === 'note') return;
+  ev.preventDefault();
+  el.blur();
+});
+
+// ---------- 面板宽度可拖拽 ----------
+// 包名长了会出边界，让用户自己调宽度比强制折行更灵活
+const panelResize = document.getElementById('panelResize');
+const asideEl = document.getElementById('panel');
+let resizing = null;
+
+panelResize.addEventListener('mousedown', ev => {
+  ev.preventDefault();
+  resizing = { x: ev.clientX, w: asideEl.getBoundingClientRect().width };
+  document.body.style.cursor = 'col-resize';
+  document.body.style.userSelect = 'none';
+});
+window.addEventListener('mousemove', ev => {
+  if (!resizing) return;
+  // 往左拖变宽
+  const w = Math.max(280, Math.min(720, resizing.w + (resizing.x - ev.clientX)));
+  document.documentElement.style.setProperty('--panel-w', w + 'px');
+});
+window.addEventListener('mouseup', () => {
+  if (!resizing) return;
+  resizing = null;
+  document.body.style.cursor = '';
+  document.body.style.userSelect = '';
+  fit();
+});
+
+// ---------- 语法高亮 ----------
+// 按插件报的语言名（DATA.lang）挑一套规则，用一个大正则按顺序切词：注释、字符串、关键字、字面量、内建、类型、数字、函数调用。
+// 逐行处理，不管跨行的块注释和模板字符串——读代码够用，不值得为它引几百 K 的高亮库。
+// 规则里的分组只能用 (?:...)，外层按规则顺序给每组编号，靠它知道命中的是哪一类。
+const HL_RULES = {
+  go: [
+    ['c', /\/\*.*?\*\//], ['c', /\/\/.*/],
+    ['s', /"(?:[^"\\]|\\.)*"/], ['s', /`[^`]*`/], ['s', /'(?:[^'\\]|\\.)*'/],
+    ['k', /\b(?:break|case|chan|const|continue|default|defer|else|fallthrough|for|func|go|goto|if|import|interface|map|package|range|return|select|struct|switch|type|var)\b/],
+    ['n', /\b(?:true|false|nil|iota)\b/],
+    ['b', /\b(?:append|cap|close|complex|copy|delete|imag|len|make|new|panic|print|println|real|recover)\b/],
+    ['t', /\b(?:[A-Z][A-Za-z0-9_]*|any|bool|byte|complex64|complex128|error|int|int8|int16|int32|int64|rune|string|uint|uint8|uint16|uint32|uint64|uintptr|float32|float64)\b/],
+    ['n', /\b(?:0[xX][0-9a-fA-F_]+|\d[\d_]*(?:\.\d+)?(?:[eE][+-]?\d+)?i?)\b/],
+    ['f', /[A-Za-z_][A-Za-z0-9_]*(?=\s*\()/],
+  ],
+  ts: [
+    ['c', /\/\*.*?\*\//], ['c', /\/\/.*/],
+    ['s', /"(?:[^"\\]|\\.)*"/], ['s', /'(?:[^'\\]|\\.)*'/], ['s', /`(?:[^`\\]|\\.)*`/],
+    ['k', /\b(?:abstract|as|async|await|break|case|catch|class|const|continue|declare|default|delete|do|else|enum|export|extends|finally|for|from|function|get|if|implements|import|in|instanceof|interface|is|keyof|let|module|namespace|new|of|private|protected|public|readonly|return|satisfies|set|static|super|switch|this|throw|try|type|typeof|undefined|var|void|while|yield)\b/],
+    ['n', /\b(?:true|false|null)\b/],
+    ['t', /\b(?:[A-Z][A-Za-z0-9_]*|boolean|number|string|object|symbol|bigint|never|unknown)\b/],
+    ['n', /\b(?:0[xX][0-9a-fA-F_]+|\d[\d_]*(?:\.\d+)?(?:[eE][+-]?\d+)?)n?\b/],
+    ['f', /[A-Za-z_$][A-Za-z0-9_$]*(?=\s*\()/],
+  ],
+  // Java：修饰字和注解按关键字色，类型靠大写开头和基本类型认
+  java: [
+    ['c', /\/\*.*?\*\//], ['c', /\/\/.*/],
+    ['s', /"(?:[^"\\]|\\.)*"/], ['s', /'(?:[^'\\]|\\.)*'/],
+    ['k', /@[A-Za-z_][\w.]*/],
+    ['k', /\b(?:abstract|assert|boolean|break|byte|case|catch|char|class|const|continue|default|do|double|else|enum|extends|final|finally|float|for|goto|if|implements|import|instanceof|int|interface|long|native|new|package|permits|private|protected|public|record|return|sealed|short|static|strictfp|super|switch|synchronized|this|throw|throws|transient|try|var|void|volatile|while|yield)\b/],
+    ['n', /\b(?:true|false|null)\b/],
+    ['t', /\b(?:[A-Z][A-Za-z0-9_]*|boolean|byte|char|double|float|int|long|short|void|var)\b/],
+    ['n', /\b(?:0[xX][0-9a-fA-F_]+|0[bB][01_]+|\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d+)?[lLfFdD]?)\b/],
+    ['f', /[A-Za-z_][A-Za-z0-9_]*(?=\s*\()/],
+  ],
+};
+const HL = {};
+for (const lang of Object.keys(HL_RULES)) {
+  HL[lang] = {
+    re: new RegExp(HL_RULES[lang].map(r => '(' + r[1].source + ')').join('|'), 'g'),
+    cls: HL_RULES[lang].map(r => r[0]),
+  };
+}
+// diff 行的第一个字符是 +、- 或空格，代码从第二个字符起；头尾的元信息行不高亮
+function codePart(l, cls) {
+  return (cls === 'add' || cls === 'del' || cls === 'ctx') && l.length ? esc(l[0]) + highlight(l.slice(1), LANG) : esc(l);
+}
+function highlight(line, lang) {
+  const h = HL[lang];
+  if (!h) return esc(line);
+  let out = '', last = 0, m;
+  h.re.lastIndex = 0;
+  while ((m = h.re.exec(line))) {
+    if (m.index > last) out += esc(line.slice(last, m.index));
+    let g = 1;
+    while (g < m.length && m[g] === undefined) g++;
+    out += '<span class="tk-' + h.cls[g - 1] + '">' + esc(m[0]) + '</span>';
+    last = m.index + m[0].length;
+    if (m[0].length === 0) h.re.lastIndex++;
+  }
+  if (last < line.length) out += esc(line.slice(last));
+  return out;
+}
+const LANG = (DATA.lang || '').toLowerCase();
+
+// ---------- 文件窗口 ----------
+// 打开文件时地图让位：左边看文件，右边详情列表当目录；关掉地图原样回来。
+// 有文本改动的文件分成两栏并排：左源码右 diff。两栏长度不一样，不做滚动联动
+// （短的会被长的卡住），改成点 diff 里的行，源码跳到对应行。
+const codePane = document.getElementById('codePane');
+const codeTitle = document.getElementById('codeTitle');
+const diffCol = document.getElementById('diffCol');
+const diffHead = document.getElementById('diffHead');
+const diffBody = document.getElementById('diffBody');
+const srcHead = document.getElementById('srcHead');
+const srcBody = document.getElementById('srcBody');
+const colSplit = document.getElementById('colSplit');
+const fileChangeSet = new Set(fileChanges.map(c => c.path));
+// code 记着当前打开的是什么：file；line 是行号；side 说行号属于哪一版；ref 非空时源码读那个版本
+let code = null;
+// 开窗口时所在的页面位置。窗口开着时舞台是隐藏的，期间换过包，fit 会被跳过，
+// 关的时候靠它判断地图要不要重新适配。
+let paneCtx = null;
+// 每次打开加一。两个请求异步回来只认最新那次，快速连点不会串内容。
+let codeSeq = 0;
+
+async function openSrc(file, line, ref) {
+  if (!file) return;
+  code = { file, line: line || 0, side: 'new', ref: ref || '' };
+  await renderFile();
+}
+
+async function openDiff(file, line, side) {
+  if (!file) return;
+  side = side || 'new';
+  // 旧版本的行号只在基线版本里有意义，源码也跟着读基线
+  code = { file, line: line || 0, side, ref: side === 'old' ? (DATA.baseRef || '') : '' };
+  await renderFile();
+}
+
+function closeCode() {
+  if (!codePane.classList.contains('on')) return;
+  codePane.classList.remove('on');
+  code = null;
+  markActive();
+  if (paneCtx && (paneCtx.pkg !== selectedPkg || paneCtx.mode !== mode)) { render(); fit(); }
+  paneCtx = null;
+}
+
+// 两个栏头：源码写的是哪个版本、停在第几行；diff 写的是哪两个版本比、改了多少行
+function renderHeads(hasDiff) {
+  const c = code;
+  const cmp = DATA.diff ? `${DATA.diff.Base} → ${DATA.diff.Target}` : '';
+  diffHead.innerHTML = hasDiff ? `<b>diff</b><span>${esc(cmp)}</span><span>${esc(changeNum(fileChanges.find(x => x.path === c.file)))}</span>` : '';
+  const ver = c.ref ? `基线 ${DATA.diff ? DATA.diff.Base : c.ref}` : (DATA.diff ? DATA.diff.Target : '当前工作区');
+  srcHead.innerHTML = `<b>源码</b><span>${esc(ver)}</span>` + (c.line ? `<span>第 ${c.line} 行</span>` : '');
+}
+
+function changeNum(c) {
+  if (!c) return '';
+  if (c.add < 0) return '二进制';
+  return `+${c.add} −${c.del}`;
+}
+
+async function renderFile() {
+  if (!codePane.classList.contains('on')) {
+    paneCtx = { pkg: selectedPkg, mode };
+    codePane.classList.add('on');
+  }
+  const mine = ++codeSeq;
+  const c = code;
+  const hasDiff = fileChangeSet.has(c.file);
+  diffCol.classList.toggle('on', hasDiff);
+  colSplit.classList.toggle('on', hasDiff);
+  codeTitle.textContent = c.file;
+  codeTitle.title = c.file;
+  renderHeads(hasDiff);
+  srcBody.textContent = '加载中…';
+  if (hasDiff) diffBody.textContent = '加载中…';
+  markActive();
+
+  const get = url => fetch(url).then(r => { if (!r.ok) throw new Error(r.text()); return r.text(); });
+  get(apiUrl('/api/file', { path: c.file, ref: c.ref, target: DATA.targetRef }))
+    .then(t => { if (mine === codeSeq) renderSrc(t); },
+          e => { if (mine === codeSeq) srcBody.textContent = '读取失败：' + e.message; });
+  if (hasDiff) {
+    get(apiUrl('/api/diff', { path: c.file, base: DATA.baseRef, target: DATA.targetRef }))
+      .then(t => { if (mine === codeSeq) renderDiff(t); },
+            e => { if (mine === codeSeq) diffBody.textContent = '读取失败：' + e.message; });
+  }
+}
+
+function renderSrc(text) {
+  srcBody.innerHTML = text.split('\n').map((l, i) => {
+    const n = i + 1;
+    return `<div class="dl${n === code.line ? ' hl' : ''}" data-line="${n}"><span class="ln">${n}</span>${highlight(l, LANG)}</div>`;
+  }).join('');
+  const hl = srcBody.querySelector('.hl');
+  // 等一帧再算：刚换完内容时容器高度还没定下来
+  if (hl) requestAnimationFrame(() => { srcBody.scrollTop = hl.offsetTop - srcBody.clientHeight / 2; });
+}
+
+// 解析 unified diff：每行一个 div，带上新旧两侧的行号，用来定位和联动滚动。
+function renderDiff(text) {
+  if (!text.trim()) {
+    diffBody.innerHTML = '<div class="empty-diff">这个文件在本次对比里没有文本改动。</div>';
+    return;
+  }
+  const lines = text.split('\n');
+  let old = 0, neu = 0, inHunk = false;
+  let html = '';
+  lines.forEach(l => {
+    let cls = 'ctx', a = '', b = '';
+    const m = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(l);
+    if (m) {
+      cls = 'hunk'; inHunk = true;
+      old = +m[1]; neu = +m[2];
+    } else if (!inHunk) {
+      cls = 'meta';
+    } else if (l.startsWith('+')) {
+      cls = 'add'; b = String(neu++);
+    } else if (l.startsWith('-')) {
+      cls = 'del'; a = String(old++);
+    } else if (l.startsWith('\\')) {
+      cls = 'meta';
+    } else {
+      a = String(old++); b = String(neu++);
+    }
+    html += `<div class="dl ${cls}"${a ? ` data-old="${a}"` : ''}${b ? ` data-new="${b}"` : ''}><span class="ln2">${a}</span><span class="ln2">${b}</span>${codePart(l, cls)}</div>`;
+  });
+  diffBody.innerHTML = html;
+  scrollHunk(diffBody, code.line, code.side);
+}
+
+// 找到包含目标行的 hunk 并滚过去。找不到就退而求其次：
+// 目标行之后最近的那个，再不行就最后一个。符号的声明行常常在 hunk 外面，
+// 真正改的是它的函数体，这种情况往下找最近的最符合直觉。
+function scrollHunk(body, line, side) {
+  const heads = [...body.querySelectorAll('.dl.hunk')];
+  if (!heads.length) return;
+  let target = heads[0];
+  if (line) {
+    const info = heads.map(h => {
+      const m = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(h.textContent);
+      const start = side === 'old' ? +m[1] : +m[3];
+      const len = side === 'old' ? (m[2] === undefined ? 1 : +m[2]) : (m[4] === undefined ? 1 : +m[4]);
+      return { h, start, end: start + len };
+    });
+    const hit = info.find(x => line >= x.start && line < x.end);
+    if (hit) target = hit.h;
+    else {
+      const after = info.find(x => x.start > line);
+      target = after ? after.h : info[info.length - 1].h;
+    }
+  }
+  target.classList.add('target');
+  requestAnimationFrame(() => { body.scrollTop = target.offsetTop - 12; });
+}
+
+// 点 diff 里的任意一行，源码跳到对应行。新增行和上下文行有新行号，直接用；
+// 删除行在新版本里已经不存在，往后找最近的有新行号的行，找不到再往前找。
+// 源码读的是基线版本时（删除的符号）反过来，按旧行号定位。
+diffBody.addEventListener('click', ev => {
+  const el = ev.target.closest('.dl');
+  if (!el || !code) return;
+  const key = code.ref ? 'old' : 'new';
+  let n = el.dataset[key];
+  if (!n) {
+    for (let x = el.nextElementSibling; x && x.classList.contains('dl') && !n; x = x.nextElementSibling) n = x.dataset[key];
+    for (let x = el.previousElementSibling; x && x.classList.contains('dl') && !n; x = x.previousElementSibling) n = x.dataset[key];
+  }
+  if (!n) return;
+  diffBody.querySelectorAll('.dl.picked').forEach(x => x.classList.remove('picked'));
+  el.classList.add('picked');
+  gotoSrcLine(+n);
+});
+
+// 源码跳到某一行：高亮挪过去，滚到中间，栏头的行号跟着改
+function gotoSrcLine(n) {
+  code.line = n;
+  srcBody.querySelectorAll('.dl.hl').forEach(x => x.classList.remove('hl'));
+  const target = srcBody.querySelector(`.dl[data-line="${n}"]`);
+  if (!target) return;
+  target.classList.add('hl');
+  srcBody.scrollTop = target.offsetTop - srcBody.clientHeight / 2;
+  renderHeads(diffCol.classList.contains('on'));
+}
+
+// 右侧列表当目录：当前打开的文件行（或符号行、符号胶囊）高亮，并滚到可见
+function markActive() {
+  panel.querySelectorAll('.active').forEach(el => el.classList.remove('active'));
+  if (!code || !codePane.classList.contains('on')) return;
+  const f = CSS.escape(code.file);
+  let row = code.line && panel.querySelector(`.row.chg[data-file="${f}"][data-line="${code.line}"]`);
+  if (!row && code.line) row = panel.querySelector(`.chip[data-file="${f}"][data-line="${code.line}"]`);
+  if (!row) row = panel.querySelector(`.row.chg[data-file="${f}"]:not([data-side])`);
+  if (!row) return;
+  row.classList.add('active');
+  const r = row.getBoundingClientRect(), pr = asideEl.getBoundingClientRect();
+  if (r.top < pr.top + 50 || r.bottom > pr.bottom - 20) asideEl.scrollTop += r.top - pr.top - 80;
+}
+
+document.getElementById('codeClose').addEventListener('click', closeCode);
+document.addEventListener('keydown', ev => { if (ev.key === 'Escape' && codePane.classList.contains('on')) closeCode(); });
+
+// diff 和源码两栏的宽度可拖
+let splitDrag = null;
+colSplit.addEventListener('mousedown', ev => {
+  ev.preventDefault();
+  const r = colSplit.parentElement.getBoundingClientRect();
+  splitDrag = { left: r.left, width: r.width };
+  document.body.style.cursor = 'col-resize';
+  document.body.style.userSelect = 'none';
+});
+window.addEventListener('mousemove', ev => {
+  if (!splitDrag) return;
+  // 分隔线左边是源码、右边是 diff，diff 的宽是剩下的那部分
+  const pct = Math.max(25, Math.min(70, (ev.clientX - splitDrag.left) / splitDrag.width * 100));
+  document.documentElement.style.setProperty('--diff-w', (100 - pct) + '%');
+});
+window.addEventListener('mouseup', () => {
+  if (!splitDrag) return;
+  splitDrag = null;
+  document.body.style.cursor = '';
+  document.body.style.userSelect = '';
+});
+
+// 面板里的点击：折叠、变更行、符号胶囊、包链接，各走各的
+panel.addEventListener('click', ev => {
+  const head = ev.target.closest('.sec > h2');
+  if (head) {
+    const box = head.parentElement;
+    box.classList.toggle('folded');
+    if (box.classList.contains('folded')) folded.add(box.dataset.sec);
+    else folded.delete(box.dataset.sec);
+    return;
+  }
+  const chg = ev.target.closest('.chg');
+  if (chg) {
+    openDiff(chg.dataset.file, +chg.dataset.line || 0, chg.dataset.side);
+    return;
+  }
+  const chip = ev.target.closest('.chip');
+  if (chip) { openSrc(chip.dataset.file, +chip.dataset.line || 0); return; }
+  const more = ev.target.closest('.more');
+  if (more) { expandedDeps.add(more.dataset.rest); showPkg(selectedPkg); return; }
+  const link = ev.target.closest('.pkg-link');
+  if (link) goPkg(link.dataset.pkg);
+});
+
+// 从右侧进包页：架构页的包行、变更包行都走这里
+function goPkg(p) {
+  const g = A.groups.find(x => x.path === (currentGroup ? currentGroup.path : selectedGroup));
+  currentGroup = g || currentGroup;
+  selectedPkg = p;
+  mode = 'focus';
+  render();
+  fit();
+  showPkg(p);
+}
+
+
+
+showEmpty('点击一个模块看详情');
+render();
+fit();
+window.addEventListener('resize', fit);
+</script>
+</body>
+</html>

@@ -1,0 +1,564 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>fathom</title>
+<style>
+  :root { --bg:#fbfbfa; --line:#e4e4e1; --text:#1c1c1a; --muted:#7a7a75; --blue:#2c5f94; --orange:#e8a45c; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.6 -apple-system,"PingFang SC","Microsoft YaHei",system-ui,sans-serif; }
+  main { max-width: 1560px; margin: 0 auto; padding: 40px 28px 80px; }
+  h1 { margin:0; font-size:22px; font-weight:700; letter-spacing:.3px; }
+  .lead { margin: 8px 0 22px; color: var(--muted); font-size:15px; }
+  .muted { color: var(--muted); }
+  .err { display:none; margin: 0 0 14px; padding: 8px 12px; border-radius: 6px; background:#fdecea; color:#8a2a20; border:1px solid #f3c3bd; }
+  .err.on { display:block; }
+  .picker-line { position: relative; display:flex; gap:8px; }
+  input[type=text] { flex:1; min-width:0; padding: 9px 12px; font: 14px/1.4 ui-monospace,"SF Mono",Menlo,monospace; border:1px solid var(--line); border-radius:6px; background:#fff; color:var(--text); outline:none; }
+  input[type=text]:focus { border-color: #4a7fb5; }
+  button { padding: 9px 18px; font-size:14px; border-radius:6px; border:1px solid var(--blue); background:var(--blue); color:#fff; cursor:pointer; white-space:nowrap; }
+  button:hover { background:#214a75; }
+  button:disabled { opacity:.45; cursor:default; }
+  button.plain { background:#fff; color:var(--blue); }
+  button.plain:hover { background:#eef4fb; }
+  button.small { padding: 3px 10px; font-size: 13px; }
+  .tip { margin: 8px 0 0; color: var(--muted); font-size: 13px; }
+  h2 { margin: 26px 0 8px; font-size: 13px; letter-spacing:.8px; text-transform:uppercase; color: var(--muted); }
+  ul.recent { list-style:none; margin:0; padding:0; border:1px solid var(--line); border-radius:8px; background:#fff; overflow:hidden; display:flex; flex-wrap:wrap; }
+  ul.recent li { border-right:1px solid var(--line); border-bottom:1px solid var(--line); }
+  ul.recent a { display:flex; align-items:baseline; gap:10px; padding: 8px 14px; color:var(--text); text-decoration:none; cursor:pointer; }
+  ul.recent a:hover { background:#eef4fb; }
+  .name { font-weight:600; white-space:nowrap; }
+  .hint { font-size:12px; color:#9a5b17; background:#fdebd8; border:1px solid var(--orange); border-radius:3px; padding:0 6px; white-space:nowrap; }
+  .path { color: var(--muted); font: 12px/1.4 ui-monospace,Menlo,monospace; word-break:break-all; }
+  .empty { color: var(--muted); padding: 14px; }
+
+  /* 目录建议 */
+  .sug { position:absolute; left:0; right:110px; top: calc(100% + 4px); z-index: 20; background:#fff; border:1px solid var(--line); border-radius:8px; box-shadow: 0 6px 24px rgba(0,0,0,.08); max-height: 360px; overflow:auto; }
+  .sug[hidden] { display:none; }
+  .sug-item { display:flex; align-items:center; gap:10px; padding: 7px 12px; cursor:pointer; font: 13.5px/1.4 ui-monospace,Menlo,monospace; }
+  .sug-item:hover, .sug-item.hot { background:#eef4fb; }
+  .sug-item .dir { color:#4a7fb5; }
+  .sug-item .badge { margin-left:auto; font: 11.5px/1.5 -apple-system,system-ui,sans-serif; color:#9a5b17; background:#fdebd8; border:1px solid var(--orange); border-radius:3px; padding:0 6px; }
+  .sug-note { padding: 6px 12px; color: var(--muted); font-size: 12.5px; border-top:1px solid var(--line); }
+
+  /* 目录浏览器 */
+  .browser { margin-top: 10px; border:1px solid var(--line); border-radius:10px; background:#fff; padding: 12px 14px; }
+  .browser[hidden] { display:none; }
+  .crumbs { display:flex; align-items:center; gap:4px; flex-wrap:wrap; font: 13.5px/1.4 ui-monospace,Menlo,monospace; margin-bottom: 10px; }
+  .crumbs a { color: var(--blue); cursor:pointer; }
+  .crumbs a:hover { text-decoration: underline; }
+  .crumbs .cur { color: var(--text); font-weight: 600; }
+  .crumbs .acts { margin-left:auto; display:flex; gap:8px; }
+  .dirs { display:grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 2px 16px; }
+  .dir-row { display:flex; align-items:center; gap:8px; padding: 5px 8px; border-radius:5px; cursor:pointer; font: 13.5px/1.4 ui-monospace,Menlo,monospace; min-width:0; }
+  .dir-row:hover { background:#eef4fb; }
+  .dir-row .dir { color:#4a7fb5; }
+  .dir-row .nm { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .dir-row .badge { margin-left:auto; font: 11.5px/1.5 -apple-system,system-ui,sans-serif; color:#9a5b17; background:#fdebd8; border:1px solid var(--orange); border-radius:3px; padding:0 6px; }
+
+  /* 选对比 */
+  .pick { margin-top: 26px; }
+  .pick[hidden] { display:none; }
+  /* 面板头吸顶：列表再长，「打开地图」和「比较：A → B」一直在眼前 */
+  .pick-head { position: sticky; top: 0; z-index: 15; display:flex; align-items:center; gap:14px; flex-wrap:wrap; padding: 10px 0; background: var(--bg); border-bottom:1px solid var(--line); }
+  .pick-head b { font-size:17px; }
+  .pick-head .acts { margin-left:auto; display:flex; align-items:center; gap:12px; min-width:0; }
+  .pick-head .acts .desc { color: var(--muted); font-size:13.5px; max-width: 560px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .pick-head a { color:var(--blue); cursor:pointer; font-size:13px; }
+  .lang-box { display:flex; align-items:center; gap:6px; font-size:13.5px; color: var(--muted); }
+  .mini-sel { font: 13.5px/1.4 -apple-system,"PingFang SC",system-ui,sans-serif; color:var(--text); padding: 3px 6px; border:1px solid var(--line); border-radius:5px; background:#fff; }
+  .cols { display:flex; gap: 28px; align-items: flex-start; margin-top: 12px; }
+  .col { flex: 1 1 0; min-width: 0; }
+  .col-title { font-size:13px; font-weight:600; color:var(--muted); margin-bottom: 6px; }
+  /* 分支下拉是可输入的：输入时模糊过滤 */
+  .combo { position: relative; margin-bottom: 10px; }
+  .combo-input { width:100%; padding: 6px 10px; font: 14px/1.4 ui-monospace,"SF Mono",Menlo,monospace; border:1px solid var(--line); border-radius:6px; background:#fff; color:var(--text); outline:none; }
+  .combo-input:focus { border-color:#4a7fb5; }
+  .combo-list { position:absolute; left:0; right:0; top: calc(100% + 4px); z-index: 30; background:#fff; border:1px solid var(--line); border-radius:8px; box-shadow: 0 6px 24px rgba(0,0,0,.08); max-height: 380px; overflow:auto; }
+  .combo-list[hidden] { display:none; }
+  .combo-group { padding: 6px 12px 2px; font-size: 11.5px; color: var(--muted); letter-spacing:.6px; }
+  .combo-item { padding: 6px 12px; cursor:pointer; font: 13.5px/1.4 ui-monospace,Menlo,monospace; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .combo-item:hover, .combo-item.hot { background:#eef4fb; }
+  .combo-item.cur { font-weight:600; }
+  .combo-item b { color: var(--blue); }
+  .combo-empty { padding: 10px 12px; color: var(--muted); }
+  .list { border:1px solid var(--line); border-radius:8px; background:#fff; }
+  .pseudo, .commit { display:grid; grid-template-columns: 18px 1fr; gap: 10px; padding: 8px 12px; cursor:pointer; border-bottom:1px solid var(--line); }
+  .commit:last-child { border-bottom:none; }
+  .pseudo:hover, .commit:hover { background:#eef4fb; }
+  .dot { width: 11px; height: 11px; border-radius:50%; border:1.5px solid #b9c6d6; display:inline-block; position:relative; top:5px; }
+  .sel .dot { border-color: var(--blue); background: var(--blue); }
+  .sel { background:#eaf1f9; }
+  .pseudo { background:#fdfdfc; font-weight:600; }
+  .pseudo.sel { background:#eaf1f9; }
+  .commit.linked { background:#fdebd8; box-shadow: inset 3px 0 0 var(--orange); }
+  .commit.linked .dot { border-color: var(--orange); }
+  .commit.twin { background:#fff3e3; }
+  .line1 { display:flex; align-items:baseline; gap: 10px; min-width:0; }
+  .short { font: 13px/1.4 ui-monospace,Menlo,monospace; color:#4a5568; white-space:nowrap; }
+  .subject { flex: 1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:14.5px; }
+  .when { color: var(--muted); font-size:12.5px; white-space:nowrap; }
+  .flags { display:flex; gap:5px; flex-wrap:wrap; margin-top: 3px; }
+  .flag { font-size:12px; line-height:1.5; padding:0 6px; border-radius:3px; border:1px solid var(--line); color:var(--muted); white-space:nowrap; }
+  .flag.head { background:#e3ecf7; border-color:#c9dcf0; color:#14395e; font-weight:600; }
+  .flag.tag { background:#f1ecf7; border-color:#d9cbe8; color:#5a3d7a; }
+  .flag.same { background:#fff7e0; border-color:#ead9a0; color:#7a5b00; }
+  button.more { display:block; width:100%; margin-top: 8px; background:#fff; color:var(--blue); padding: 7px; font-size:13.5px; }
+  @media (max-width: 960px) { .cols { flex-direction: column; } }
+
+  .loading { position: fixed; inset: 0; z-index: 100; display: none; align-items: center; justify-content: center; gap: 12px; background: rgba(251,251,250,.82); font-size: 15px; color: var(--text); }
+  .loading.on { display: flex; }
+  .spin { width: 18px; height: 18px; border: 2px solid #b9d0ea; border-top-color: var(--blue); border-radius: 50%; animation: spin .8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .foot { margin-top: 40px; color: var(--muted); font-size:12.5px; word-break:break-all; }
+  code { font: 12.5px/1.4 ui-monospace,Menlo,monospace; }
+</style>
+</head>
+<body>
+<div id="loading" class="loading"><div class="spin"></div><span id="loadingText">正在加载…</span></div>
+<main>
+  <h1>fathom</h1>
+  <p class="lead">把代码仓库变成可下钻的结构地图，看清架构，也看清每次改动落在哪。先选仓库，再选对比的两端，然后进地图。</p>
+  <div class="err{{if .Err}} on{{end}}" id="err">{{.Err}}</div>
+  <form id="openForm" class="picker-line" autocomplete="off">
+    <input type="text" id="repo" placeholder="仓库路径，输入时会列出匹配的目录" autofocus value="{{.StartDir}}">
+    <button type="button" class="plain" id="browseBtn" title="一层一层点进去选目录">浏览…</button>
+    <button type="submit">选择仓库</button>
+    <div id="sug" class="sug" hidden></div>
+  </form>
+  <p class="tip">输入路径会自动列出匹配的子目录；或者点「浏览」从 home 目录一层层点进去。</p>
+  <div id="browser" class="browser" hidden></div>
+  <h2>最近打开</h2>
+  {{if .Repos}}
+  <ul class="recent">
+    {{range .Repos}}
+    <li><a href="/?pick={{.Path}}" data-path="{{.Path}}"><span class="name">{{.Name}}</span>{{if .Hint}}<span class="hint">{{.Hint}}</span>{{end}}<span class="path">{{.Path}}</span></a></li>
+    {{end}}
+  </ul>
+  {{else}}<div class="empty">还没有打开过仓库。</div>{{end}}
+
+  <section id="pick" class="pick" hidden>
+    <div class="pick-head">
+      <b id="pickName"></b>
+      <span id="pickStatus" class="muted"></span>
+      <span class="lang-box">语言 <select id="langSel" class="mini-sel" title="选什么就写进仓库的 .fathom/config.yaml，团队共享。「自动识别」会把识别结果记成 auto"></select></span>
+      <span class="acts"><span class="desc" id="openDesc"></span><button id="openMap">打开地图</button><a id="pickClose">收起</a></span>
+    </div>
+    <div class="cols">
+      <div class="col">
+        <div class="col-title">改动之前（基线）</div>
+        <div id="baseBranch" title="分支、tag，可以直接输入模糊匹配"></div>
+        <div class="list" id="baseList"></div>
+        <button class="more" id="baseMore" hidden>加载更多</button>
+      </div>
+      <div class="col">
+        <div class="col-title">改动之后（目标）</div>
+        <div id="targetBranch" title="分支、tag，可以直接输入模糊匹配"></div>
+        <div class="pseudo" data-side="target"><span class="dot"></span><div><div class="line1"><span class="short">未提交</span><span class="subject">工作区 · 磁盘上还没提交的改动</span><span class="when" id="changedNote"></span></div></div></div>
+        <div class="list" id="targetList"></div>
+        <button class="more" id="targetMore" hidden>加载更多</button>
+      </div>
+    </div>
+  </section>
+
+  <p class="foot">缓存 {{.Cache.Size}} · <code>{{.Cache.Path}}</code> · <code>fathomctl cache list</code> 查看，<code>fathomctl cache clean</code> 删除</p>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const PAGE = 80;
+
+function showLoading(msg) { $('loadingText').textContent = msg || '正在加载…'; $('loading').classList.add('on'); }
+function hideLoading() { $('loading').classList.remove('on'); }
+function showError(msg) { const e = $('err'); e.textContent = msg; e.classList.add('on'); }
+function hideErr() { $('err').classList.remove('on'); }
+
+async function getJSON(url) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error((await r.text()).trim());
+  return r.json();
+}
+const qs = extra => { const q = new URLSearchParams({ repo }); if (extra) Object.keys(extra).forEach(k => q.set(k, extra[k])); return q.toString(); };
+
+// ---------- 可输入的下拉：输入时模糊匹配，回车选第一个高亮的 ----------
+// 「模糊」指输入的字符按顺序出现就算命中，比如输 fm 能命中 feat-mcp-res。
+function fuzzy(name, q) {
+  if (!q) return [];
+  const n = name.toLowerCase(), s = q.toLowerCase();
+  const idx = []; let j = 0;
+  for (let i = 0; i < n.length && j < s.length; i++) if (n[i] === s[j]) { idx.push(i); j++; }
+  return j === s.length ? idx : null;
+}
+function mark(name, idx) {
+  if (!idx.length) return esc(name);
+  let out = '', k = 0;
+  for (let i = 0; i < name.length; i++) {
+    if (k < idx.length && idx[k] === i) { out += '<b>' + esc(name[i]) + '</b>'; k++; } else out += esc(name[i]);
+  }
+  return out;
+}
+function makeCombo(mount, onChange) {
+  mount.classList.add('combo');
+  mount.innerHTML = '<input class="combo-input" autocomplete="off" placeholder="分支、tag，可输入过滤"><div class="combo-list" hidden></div>';
+  const input = mount.querySelector('input'), list = mount.querySelector('.combo-list');
+  let items = [], filtered = [], hot = -1, value = '';
+  function render() {
+    if (!filtered.length) { list.innerHTML = '<div class="combo-empty">没有匹配的分支或 tag</div>'; list.hidden = false; return; }
+    let html = '', last = '';
+    filtered.forEach((it, i) => {
+      if (it.group !== last) { html += '<div class="combo-group">' + esc(it.group) + '</div>'; last = it.group; }
+      html += '<div class="combo-item' + (i === hot ? ' hot' : '') + (it.name === value ? ' cur' : '') + '" data-name="' + esc(it.name) + '">' + mark(it.name, it.idx || []) + '</div>';
+    });
+    list.innerHTML = html;
+    list.hidden = false;
+  }
+  function filter() {
+    const q = input.value.trim();
+    if (q === value) { filtered = items.map(it => ({ ...it, idx: [] })); hot = -1; return; }
+    const scored = [];
+    items.forEach((it, order) => {
+      const idx = fuzzy(it.name, q);
+      if (!idx) return;
+      const low = it.name.toLowerCase();
+      const score = low.startsWith(q.toLowerCase()) ? 0 : (low.includes(q.toLowerCase()) ? 1 : 2);
+      scored.push({ ...it, idx, score, order });
+    });
+    scored.sort((a, b) => a.score - b.score || a.order - b.order);
+    filtered = scored.slice(0, 40);
+    hot = filtered.length ? 0 : -1;
+  }
+  function pick(name) {
+    value = name; input.value = name; list.hidden = true;
+    if (onChange) onChange(name);
+  }
+  function hide() { list.hidden = true; input.value = value; }
+  input.addEventListener('focus', () => { filter(); render(); });
+  input.addEventListener('input', () => { filter(); render(); });
+  input.addEventListener('keydown', ev => {
+    if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+      ev.preventDefault(); if (!filtered.length) return;
+      hot = ev.key === 'ArrowDown' ? Math.min(hot + 1, filtered.length - 1) : Math.max(hot - 1, 0);
+      render();
+    } else if (ev.key === 'Enter') {
+      ev.preventDefault();
+      if (filtered.length) pick(filtered[Math.max(hot, 0)].name);
+    } else if (ev.key === 'Escape') { ev.preventDefault(); hide(); input.blur(); }
+  });
+  input.addEventListener('blur', () => setTimeout(hide, 120));
+  list.addEventListener('mousedown', ev => {
+    const it = ev.target.closest('.combo-item');
+    if (!it) return;
+    ev.preventDefault();
+    pick(it.dataset.name);
+  });
+  return {
+    setItems(list) { items = list; },
+    set(name) { value = name; input.value = name; },
+    get value() { return value; },
+  };
+}
+
+// ---------- 选目录：输入建议 + 目录浏览器 ----------
+let sugItems = [];
+let sugTimer = null;
+let sugHot = -1;
+
+$('repo').addEventListener('input', () => {
+  clearTimeout(sugTimer);
+  sugTimer = setTimeout(updateSug, 150);
+});
+$('repo').addEventListener('keydown', ev => {
+  if ($('sug').hidden) return;
+  if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+    ev.preventDefault();
+    sugHot = ev.key === 'ArrowDown' ? Math.min(sugHot + 1, sugItems.length - 1) : Math.max(sugHot - 1, 0);
+    renderSug();
+  } else if (ev.key === 'Enter' && sugHot >= 0 && sugItems[sugHot]) {
+    ev.preventDefault();
+    pickDir(sugItems[sugHot].path, sugItems[sugHot].repo);
+  } else if (ev.key === 'Escape') {
+    hideSug();
+  }
+});
+$('repo').addEventListener('blur', () => setTimeout(hideSug, 150));
+
+async function updateSug() {
+  const v = $('repo').value.trim();
+  if (!v) { hideSug(); return; }
+  const slash = v.lastIndexOf('/');
+  const parent = slash >= 0 ? (v.slice(0, slash) || '/') : '';
+  const partial = slash >= 0 ? v.slice(slash + 1) : v;
+  let dirs = [];
+  try {
+    const d = await getJSON('/api/listdir?' + new URLSearchParams({ path: parent }));
+    dirs = d.entries || [];
+  } catch (e) { dirs = []; }
+  sugItems = dirs.filter(d => d.name.startsWith(partial)).slice(0, 14);
+  sugHot = -1;
+  renderSug(v);
+}
+function renderSug() {
+  const box = $('sug');
+  if (!sugItems.length) { hideSug(); return; }
+  box.innerHTML = sugItems.map((d, i) =>
+    '<div class="sug-item' + (i === sugHot ? ' hot' : '') + '" data-path="' + esc(d.path) + '"><span class="dir">📁</span><span>' + esc(d.name) + '/</span>' +
+    (d.repo ? '<span class="badge">git 仓库</span>' : '') + '</div>').join('') +
+    '<div class="sug-note">点一个进入该目录继续选；是仓库的直接回车打开</div>';
+  box.hidden = false;
+}
+function hideSug() { $('sug').hidden = true; sugHot = -1; }
+function pickDir(path, isRepo) {
+  $('repo').value = path;
+  if (isRepo) { hideSug(); selectRepo(path, true); return; }
+  $('repo').value = path + '/';
+  updateSug();
+}
+$('sug').addEventListener('mousedown', ev => {
+  const it = ev.target.closest('.sug-item');
+  if (!it) return;
+  ev.preventDefault();
+  pickDir(it.dataset.path, !!it.querySelector('.badge'));
+});
+
+let browsePath = '';
+$('browseBtn').addEventListener('click', () => {
+  const v = $('repo').value.trim();
+  const start = v && v.lastIndexOf('/') > 0 ? v.slice(0, v.lastIndexOf('/')) : '';
+  openBrowser(start || '~');
+});
+async function openBrowser(path) {
+  showLoading('正在列目录…');
+  let d;
+  try { d = await getJSON('/api/listdir?' + new URLSearchParams({ path })); } catch (e) { hideLoading(); showError(e.message); return; }
+  hideLoading();
+  browsePath = d.path;
+  $('browser').hidden = false;
+  const parts = d.path.split('/').filter(Boolean);
+  let crumbs = '<a data-p="/">/</a>';
+  let acc = '';
+  parts.forEach((p, i) => { acc += '/' + p; crumbs += '<span>/</span>' + (i === parts.length - 1 ? '<span class="cur">' + esc(p) + '</span>' : '<a data-p="' + esc(acc) + '">' + esc(p) + '</a>'); });
+  const here = !!d.repo;
+  $('browser').innerHTML = '<div class="crumbs">' + crumbs +
+    '<span class="acts"><button class="plain small" id="upBtn">上一级</button>' +
+    (here ? '<button class="small" id="useBtn">就用这个目录</button>' : '<button class="plain small" id="useBtn">选这个目录</button>') +
+    '<button class="plain small" id="closeBtn">关闭</button></span></div>' +
+    '<div class="dirs">' + (d.entries || []).map(e => '<div class="dir-row" data-path="' + esc(e.path) + '"><span class="dir">📁</span><span class="nm">' + esc(e.name) + '/</span>' + (e.repo ? '<span class="badge">git 仓库</span>' : '') + '</div>').join('') + '</div>' +
+    (d.entries && d.entries.length ? '' : '<div class="empty">这个目录下没有子目录</div>');
+  $('upBtn').addEventListener('click', () => openBrowser(d.parent));
+  $('closeBtn').addEventListener('click', () => { $('browser').hidden = true; });
+  $('useBtn').addEventListener('click', () => { $('repo').value = d.path; $('browser').hidden = true; selectRepo(d.path, true); });
+  $('browser').querySelectorAll('.crumbs a').forEach(a => a.addEventListener('click', () => openBrowser(a.dataset.p)));
+  $('browser').querySelectorAll('.dir-row').forEach(row => row.addEventListener('click', () => {
+    $('repo').value = row.dataset.path + '/';
+    openBrowser(row.dataset.path);
+  }));
+}
+
+// ---------- 选对比 ----------
+let repo = '';
+let info = null;
+const state = { base: null, target: null };
+const combos = {};
+const sideEls = side => ({ list: $(side + 'List'), more: $(side + 'More') });
+
+for (const side of ['base', 'target']) {
+  combos[side] = makeCombo($(side + 'Branch'), async name => {
+    const st = state[side];
+    if (!st || st.branch === name) return;
+    st.branch = name; st.skip = 0; st.commits = [];
+    // 换分支后原来选的提交多半不在新列表里，改选最新一条；选了工作区的不动
+    if (st.sel && st.sel.kind === 'commit') st.sel = null;
+    showLoading('正在读取提交…');
+    try { await load(side); } catch (e) { hideLoading(); showError(e.message); return; }
+    hideLoading();
+    if (!st.sel) st.sel = st.commits[0] ? commitSel(st.commits[0]) : { kind: 'worktree' };
+    renderAll();
+  });
+}
+
+// 语言下拉：第一项「自动识别」带上识别结果，后面是登记过的插件。
+// 选什么都直接写进仓库的 .fathom/config.yaml：选自动识别记 lang: auto，选某种语言记它。
+function renderLangSel() {
+  const sel = $('langSel');
+  sel.innerHTML = '';
+  const auto = info.langAuto ? '自动识别 → ' + info.langAuto : '自动识别（认不出）';
+  sel.appendChild(new Option(auto, 'auto'));
+  (info.langs || []).forEach(l => sel.appendChild(new Option(l, l)));
+  sel.value = info.langConfigured || 'auto';
+}
+$('langSel').addEventListener('change', async () => {
+  const lang = $('langSel').value;
+  showLoading('正在写入配置…');
+  try {
+    const r = await fetch('/api/config?' + new URLSearchParams({ repo }), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ lang }),
+    });
+    if (!r.ok) throw new Error((await r.text()).trim());
+  } catch (e) { hideLoading(); showError(e.message); renderLangSel(); return; }
+  // 写完重读一遍：认不出语言的时候，这一下就是把地图救回来的那一下
+  await selectRepo(repo, false);
+});
+
+async function selectRepo(path, push) {
+  repo = path;
+  hideErr();
+  showLoading('正在读取仓库信息…');
+  try {
+    info = await getJSON('/api/repo?' + new URLSearchParams({ repo }));
+  } catch (e) { hideLoading(); showError(e.message); return; }
+  $('pickName').textContent = info.name;
+  $('pickStatus').textContent = '当前分支 ' + (info.branch || '（游离 HEAD）') + ' · HEAD ' + info.head.slice(0, 8) +
+    (info.changed ? ' · ' + info.changed + ' 个文件未提交' : ' · 工作区干净') + (info.lang ? ' · 语言 ' + info.lang : '');
+  $('changedNote').textContent = info.changed ? info.changed + ' 个文件' : '无改动';
+  $('pick').hidden = false;
+  renderLangSel();
+  if (info.langError) {
+    // 没有插件认领这个仓库：地图画不出来，把原因和怎么修写清楚，两列也不必展开
+    $('pickStatus').textContent = '';
+    $('pick').querySelector('.cols').hidden = true;
+    showError(info.langError);
+    hideLoading();
+    if (push) history.pushState({ pick: path }, '', '/?pick=' + encodeURIComponent(path));
+    return;
+  }
+  $('pick').querySelector('.cols').hidden = false;
+  const items = [
+    ...(info.local || []).map(r => ({ name: r.name, group: '本地分支' })),
+    ...(info.remote || []).map(r => ({ name: r.name, group: '远端分支' })),
+    ...(info.tags || []).map(r => ({ name: r.name, group: 'tag' })),
+  ];
+  const branch = info.branch || 'HEAD';
+  for (const side of ['base', 'target']) {
+    combos[side].setItems(items);
+    combos[side].set(branch);
+    state[side] = { branch, skip: 0, commits: [], sel: null, more: false };
+  }
+  // 默认：基线是最近一次提交，目标是工作区。最常见的用法是点一下仓库再点一下打开。
+  state.target.sel = { kind: 'worktree' };
+  try { await Promise.all([load('base'), load('target')]); } catch (e) { hideLoading(); showError(e.message); return; }
+  if (!state.base.sel && state.base.commits[0]) state.base.sel = commitSel(state.base.commits[0]);
+  hideLoading();
+  renderAll();
+  if (push) history.pushState({ pick: path }, '', '/?pick=' + encodeURIComponent(path));
+}
+
+async function load(side) {
+  const st = state[side];
+  const data = await getJSON('/api/log?' + qs({ ref: st.branch, skip: st.skip, n: PAGE }));
+  const got = data.commits || [];
+  st.commits = st.skip === 0 ? got : st.commits.concat(got);
+  st.skip += got.length;
+  st.more = got.length === PAGE;
+}
+const commitSel = c => ({ kind: 'commit', hash: c.hash, short: c.short, subject: c.subject });
+const refOf = s => !s || s.kind === 'worktree' ? '' : s.hash;
+
+function renderAll() {
+  for (const side of ['base', 'target']) { if (state[side]) renderList(side); }
+  const l = labelOf(state.base && state.base.sel), r = labelOf(state.target && state.target.sel);
+  const desc = $('openDesc');
+  desc.textContent = '比较：' + l + ' → ' + r;
+  desc.title = desc.textContent;
+  $('openMap').disabled = !l || !r;
+}
+function labelOf(s) { if (!s) return ''; if (s.kind === 'worktree') return '工作区（含未提交）'; return s.short + ' ' + s.subject.slice(0, 36); }
+
+function renderList(side) {
+  const st = state[side];
+  const other = state[side === 'base' ? 'target' : 'base'];
+  const otherHashes = new Set(other.commits.map(c => c.hash));
+  const otherSel = other.sel && other.sel.kind === 'commit' ? other.sel.hash : null;
+  const el = sideEls(side);
+  el.list.innerHTML = st.commits.map(c => {
+    const sel = st.sel && st.sel.kind === 'commit' && st.sel.hash === c.hash;
+    const linked = c.hash === otherSel;
+    const flags = [];
+    if (c.head) flags.push('<span class="flag head">HEAD</span>');
+    (c.branches || []).forEach(b => flags.push('<span class="flag">' + esc(b) + '</span>'));
+    (c.tags || []).forEach(t => flags.push('<span class="flag tag">' + esc(t) + '</span>'));
+    if (otherHashes.has(c.hash)) flags.push('<span class="flag same">⇄ 同</span>');
+    return '<div class="commit' + (sel ? ' sel' : '') + (linked ? ' linked' : '') + '" data-hash="' + c.hash + '">' +
+      '<span class="dot"></span><div><div class="line1"><span class="short">' + c.short + '</span>' +
+      '<span class="subject" title="' + esc(c.subject + ' · ' + c.author) + '">' + esc(c.subject) + '</span>' +
+      '<span class="when">' + ago(c.time) + '</span></div>' +
+      (flags.length ? '<div class="flags">' + flags.join('') + '</div>' : '') + '</div></div>';
+  }).join('') || '<div class="empty">这个分支没有提交</div>';
+  el.more.hidden = !st.more;
+  const pseudo = document.querySelector('.pseudo[data-side="' + side + '"]');
+  if (pseudo) pseudo.classList.toggle('sel', !!(st.sel && st.sel.kind === 'worktree'));
+}
+
+for (const side of ['base', 'target']) {
+  const other = side === 'base' ? 'target' : 'base';
+  sideEls(side).list.addEventListener('mouseover', ev => {
+    const row = ev.target.closest('.commit'); if (!row) return;
+    twin(other, row.dataset.hash, true);
+  });
+  sideEls(side).list.addEventListener('mouseout', ev => {
+    const row = ev.target.closest('.commit'); if (!row) return;
+    twin(other, row.dataset.hash, false);
+  });
+}
+function twin(side, hash, on) {
+  const row = sideEls(side).list.querySelector('.commit[data-hash="' + hash + '"]');
+  if (row) row.classList.toggle('twin', on);
+}
+
+function ago(unix) {
+  const d = Date.now() / 1000 - unix;
+  if (d < 60) return '刚刚';
+  if (d < 3600) return Math.floor(d / 60) + ' 分钟前';
+  if (d < 86400) return Math.floor(d / 3600) + ' 小时前';
+  if (d < 86400 * 30) return Math.floor(d / 86400) + ' 天前';
+  const t = new Date(unix * 1000);
+  return (t.getMonth() + 1) + '月' + t.getDate() + '日';
+}
+
+document.getElementById('openForm').addEventListener('submit', ev => {
+  ev.preventDefault();
+  const v = $('repo').value.trim();
+  if (v) selectRepo(v, true);
+});
+document.querySelectorAll('ul.recent a').forEach(a => a.addEventListener('click', ev => {
+  ev.preventDefault();
+  $('repo').value = a.dataset.path;
+  selectRepo(a.dataset.path, true);
+}));
+$('pickClose').addEventListener('click', () => { $('pick').hidden = true; history.pushState({}, '', '/'); });
+for (const side of ['base', 'target']) {
+  sideEls(side).list.addEventListener('click', ev => {
+    const row = ev.target.closest('.commit');
+    if (!row) return;
+    const c = state[side].commits.find(x => x.hash === row.dataset.hash);
+    if (!c) return;
+    state[side].sel = commitSel(c);
+    renderAll();
+  });
+  sideEls(side).more.addEventListener('click', async () => {
+    showLoading('正在读取更早的提交…');
+    try { await load(side); } catch (e) { hideLoading(); showError(e.message); return; }
+    hideLoading();
+    renderAll();
+  });
+}
+document.querySelector('.pseudo').addEventListener('click', () => { state.target.sel = { kind: 'worktree' }; renderAll(); });
+$('openMap').addEventListener('click', () => {
+  const p = new URLSearchParams({ repo });
+  const b = refOf(state.base.sel), t = refOf(state.target.sel);
+  if (b) p.set('base', b);
+  if (t) p.set('target', t);
+  showLoading('正在打开地图，第一次用到某个版本要索引几秒…');
+  setTimeout(() => { location.href = '/?' + p.toString(); }, 50);
+});
+window.addEventListener('popstate', () => {
+  const pick = new URLSearchParams(location.search).get('pick');
+  if (pick) { $('repo').value = pick; selectRepo(pick, false); } else $('pick').hidden = true;
+});
+const initial = new URLSearchParams(location.search).get('pick');
+if (initial) { $('repo').value = initial; selectRepo(initial, false); }
+</script>
+</body>
+</html>
