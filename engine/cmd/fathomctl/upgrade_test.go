@@ -221,6 +221,10 @@ func TestSelfBuildLabel(t *testing.T) {
 		{selfBuild{Commit: "0123456789ab", Dirty: true}, "源码构建（提交 0123456789ab，有未提交改动）"},
 		{selfBuild{Commit: "0123456789ab"}, "源码构建（提交 0123456789ab）"},
 		{selfBuild{}, "源码构建"},
+		// 同一个提交上重新构建过：靠程序文件的修改时间区分
+		{selfBuild{Commit: "0123456789ab", Dirty: true, Built: time.Date(2026, 12, 6, 19, 40, 1, 0, time.UTC)},
+			"源码构建（提交 0123456789ab，有未提交改动；构建于 " + time.Date(2026, 12, 6, 19, 40, 1, 0, time.UTC).Local().Format("01-02 15:04:05") + "）"},
+		{selfBuild{Built: time.Date(2026, 12, 6, 19, 40, 1, 0, time.UTC)}, "源码构建（构建于 " + time.Date(2026, 12, 6, 19, 40, 1, 0, time.UTC).Local().Format("01-02 15:04:05") + "）"},
 	}
 	for _, c := range cases {
 		if got := c.b.label(); got != c.want {

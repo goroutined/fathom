@@ -33,6 +33,7 @@ type selfBuild struct {
 	Time    time.Time // 这个版本对应的提交时间；拿不到时是零值
 	Commit  string    // 提交号，最多 12 位；拿不到时为空
 	Dirty   bool      // 源码构建时，工作区有没有未提交的改动
+	Built   time.Time // 源码构建时程序文件的修改时间：同一个提交上重新构建过，靠它区分
 }
 
 // devel 表示这是源码构建的（go build、go run、go install 本地路径），没有版本号。
@@ -203,13 +204,27 @@ func upgrade(w io.Writer, cur selfBuild, checkOnly bool) error {
 // 源码构建的没有版本号，只能用「提交号加有没有未提交的改动」来区分：
 // 同一个提交上改了代码重新构建，要能和之前起的那个服务区分开，start -restart 才知道该换。
 func (b selfBuild) label() string {
-	switch {
-	case !b.devel():
+	if !b.devel() {
 		return b.Version
+	}
+	head := ""
+	switch {
 	case b.Commit != "" && b.Dirty:
-		return "源码构建（提交 " + b.Commit + "，有未提交改动）"
+		head = "提交 " + b.Commit + "，有未提交改动"
 	case b.Commit != "":
-		return "源码构建（提交 " + b.Commit + "）"
+		head = "提交 " + b.Commit
+	}
+	tail := ""
+	if !b.Built.IsZero() {
+		tail = "构建于 " + b.Built.Local().Format("01-02 15:04:05")
+	}
+	switch {
+	case head != "" && tail != "":
+		return "源码构建（" + head + "；" + tail + "）"
+	case head != "":
+		return "源码构建（" + head + "）"
+	case tail != "":
+		return "源码构建（" + tail + "）"
 	default:
 		return "源码构建"
 	}
@@ -251,7 +266,18 @@ func briefText(s string) string {
 // currentBuild 读当前这个程序的构建信息。
 func currentBuild() selfBuild {
 	bi, _ := debug.ReadBuildInfo()
-	return readSelfBuild(bi)
+	b := readSelfBuild(bi)
+	if !b.devel() {
+		return b
+	}
+	// 源码构建的没有版本号，提交号和「有没有未提交的改动」也不够：改了代码重新构建，这两样都没变，
+	// 正在跑的服务却已经是旧的了。再带上程序文件的修改时间，start 才知道该不该换。
+	if exe, err := os.Executable(); err == nil {
+		if st, err := os.Stat(exe); err == nil {
+			b.Built = st.ModTime()
+		}
+	}
+	return b
 }
 
 // runVersion 打印当前程序是哪个版本、怎么来的。
@@ -264,6 +290,9 @@ func runVersion() {
 	}
 	if b.Commit != "" {
 		fmt.Printf("提交   %s%s%s\n", b.Commit, commitTime(b.Time), dirtyMark(b.Dirty))
+	}
+	if !b.Built.IsZero() {
+		fmt.Printf("构建   %s\n", b.Built.Local().Format("2006-01-02 15:04:05"))
 	}
 	if !b.devel() {
 		fmt.Println("更新   fathomctl upgrade（已是最新约一秒，有新版本才重装）")
