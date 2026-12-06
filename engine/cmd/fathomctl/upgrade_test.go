@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime/debug"
@@ -20,10 +21,12 @@ type fakeGo struct {
 	listErr    error
 	installErr error
 	calls      [][]string
+	timeouts   []time.Duration
 }
 
-func (f *fakeGo) run(args ...string) ([]byte, error) {
+func (f *fakeGo) run(timeout time.Duration, args ...string) ([]byte, error) {
 	f.calls = append(f.calls, args)
+	f.timeouts = append(f.timeouts, timeout)
 	switch args[0] {
 	case "list":
 		if f.listErr != nil {
@@ -104,6 +107,10 @@ func TestUpgradeAlreadyLatest(t *testing.T) {
 	if len(f.calls) != 1 {
 		t.Errorf("已经是最新的话只应该查一次，实际调用了 %v", f.calls)
 	}
+	// 查版本和安装的时限不同，谁都不能拿错
+	if f.timeouts[0] != goTimeouts.check {
+		t.Errorf("查版本应该用 %v 的时限，实际 %v", goTimeouts.check, f.timeouts[0])
+	}
 }
 
 func TestUpgradeInstallsExactVersionAndCleansCache(t *testing.T) {
@@ -127,6 +134,9 @@ func TestUpgradeInstallsExactVersionAndCleansCache(t *testing.T) {
 	want := []string{"install", selfCommand + "@" + newVersion}
 	if len(f.calls) != 2 || strings.Join(f.calls[1], " ") != strings.Join(want, " ") {
 		t.Errorf("调用不对: %v", f.calls)
+	}
+	if f.timeouts[1] != goTimeouts.install {
+		t.Errorf("安装应该用 %v 的时限，实际 %v", goTimeouts.install, f.timeouts[1])
 	}
 	if out := w.String(); !strings.Contains(out, "已更新   "+oldVersion+" → "+newVersion) {
 		t.Errorf("输出不对: %q", out)
@@ -208,12 +218,44 @@ func TestSelfBuildLabel(t *testing.T) {
 		want string
 	}{
 		{selfBuild{Version: "v0.1.0"}, "v0.1.0"},
-		{selfBuild{Commit: "0123456789ab", Dirty: true}, "源码构建（提交 0123456789ab）"},
+		{selfBuild{Commit: "0123456789ab", Dirty: true}, "源码构建（提交 0123456789ab，有未提交改动）"},
+		{selfBuild{Commit: "0123456789ab"}, "源码构建（提交 0123456789ab）"},
 		{selfBuild{}, "源码构建"},
 	}
 	for _, c := range cases {
 		if got := c.b.label(); got != c.want {
 			t.Errorf("%+v 得到 %q，想要 %q", c.b, got, c.want)
 		}
+	}
+}
+
+// 代理不通时 go 会一直等着：到时限要回来，并且把原因和下一步说清楚，不能看起来像卡死。
+func TestUpgradeTimesOut(t *testing.T) {
+	cases := []struct {
+		name    string
+		f       *fakeGo
+		wantOut []string
+	}{
+		{"查版本超时", &fakeGo{latest: newVersion, listOut: "", listErr: fmt.Errorf("%w（1m0s）；多半是连不上", errGoTimeout)},
+			[]string{"超过时限", "GOPROXY", "可以忽略"}},
+		{"安装超时", &fakeGo{latest: newVersion, installErr: fmt.Errorf("安装 %w（10m0s）", errGoTimeout)},
+			[]string{"超过时限", "GOPROXY"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			useFakeGo(t, c.f)
+			t.Setenv("FATHOM_CACHE_DIR", t.TempDir())
+			var w bytes.Buffer
+			err := upgrade(&w, oldBuild, false)
+			if err == nil {
+				t.Fatalf("超时应该算失败")
+			}
+			msg := w.String() + err.Error()
+			for _, want := range c.wantOut {
+				if !strings.Contains(msg, want) {
+					t.Errorf("输出里缺少 %q:\n%s%v", want, w.String(), err)
+				}
+			}
+		})
 	}
 }

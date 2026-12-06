@@ -263,6 +263,38 @@ func applyAnnotations(repo string, a *arch.Architecture) {
 	}
 }
 
+// StaleAnnotations 列出标注文件里对不上任何模块或层的键。
+//
+// 带 # 的分组是代码变了以后重新拆出来的，旧名字会对不上；不提醒的话，名字看着像生效了，其实没有。
+// 层的键写成「层 9」，和模块的键区分开。
+func StaleAnnotations(repo string, a *arch.Architecture) []string {
+	f, err := annotate.Load(repo)
+	if err != nil || f == nil {
+		return nil
+	}
+	groups := make(map[string]bool, len(a.Groups))
+	for _, g := range a.Groups {
+		groups[g.Path] = true
+	}
+	bands := make(map[string]bool, len(a.Bands))
+	for _, b := range a.Bands {
+		bands[fmt.Sprint(b.Index)] = true
+	}
+	var out []string
+	for k := range f.Groups {
+		if !groups[k] {
+			out = append(out, k)
+		}
+	}
+	for k := range f.Bands {
+		if !bands[k] {
+			out = append(out, "层 "+k)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
 // pkgPath 从节点 ID 里取出包路径。
 func pkgPath(id string) (string, bool) {
 	p, ok := strings.CutPrefix(id, "package:")

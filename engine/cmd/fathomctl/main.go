@@ -55,6 +55,15 @@ func main() {
 		case "upgrade":
 			runUpgrade(os.Args[2:])
 			return
+		case "start":
+			runStart(os.Args[2:])
+			return
+		case "stop":
+			runStop(os.Args[2:])
+			return
+		case "status":
+			runStatus(os.Args[2:])
+			return
 		case "version", "-v", "-version", "--version":
 			runVersion()
 			return
@@ -172,9 +181,10 @@ func runArch(args []string) {
 		fatalf("%v", err)
 	}
 	a := view.Architecture(abs, g)
+	stale := view.StaleAnnotations(abs, a)
 	if *jsonOut {
 		out, err := json.MarshalIndent(view.ArchReport{
-			Architecture: a, Packages: view.PackageBands(a), Repo: abs, Lang: g.Lang, Module: g.Module,
+			Architecture: a, Packages: view.PackageBands(a), Repo: abs, Lang: g.Lang, Module: g.Module, Stale: stale,
 		}, "", "  ")
 		if err != nil {
 			fatalf("编码 JSON 失败: %v", err)
@@ -183,7 +193,7 @@ func runArch(args []string) {
 		return
 	}
 	fmt.Print(view.ArchitectureText(a, view.ArchTextOptions{
-		Repo: abs, Lang: g.Lang, Module: g.Module, WithPackages: *pkgs,
+		Repo: abs, Lang: g.Lang, Module: g.Module, WithPackages: *pkgs, Stale: stale,
 	}))
 }
 
@@ -541,6 +551,7 @@ func runServe(args []string) {
 	}
 
 	srv := server.New(pickPlugin)
+	srv.Version, srv.Addr = currentBuild().label(), *addr
 	srv.Langs = registered()
 	srv.PickAuto = pickPluginAuto
 	srv.DefaultRepo, srv.DefaultBase, srv.DefaultTarget = defRepo, *baseRef, *target

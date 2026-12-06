@@ -52,6 +52,11 @@ type Server struct {
 	// PickAuto 不管配置，只按自动认领。下拉里「自动识别 → go」的那个结果靠它。
 	PickAuto PluginPicker
 
+	// Version 和 Addr 由 /api/version 报出去。fathomctl start / stop / status 靠这个接口
+	// 认出「这个地址上是不是自己的服务」，不去猜进程号，也不按端口找人。
+	Version string
+	Addr    string
+
 	mu      sync.Mutex
 	locks   map[string]*sync.Mutex      // 每个仓库一把锁：同一个仓库同时只索引一次
 	loaders map[string]*snapshot.Loader // 每个仓库一个加载器，锁里面建
@@ -81,6 +86,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/log", s.log)
 	mux.HandleFunc("/api/listdir", s.listdir)
 	mux.HandleFunc("/api/config", s.config)
+	mux.HandleFunc("/api/version", s.version)
 	mux.HandleFunc("/", s.page)
 	return mux
 }
@@ -722,6 +728,22 @@ func (s *Server) log(w http.ResponseWriter, r *http.Request) {
 			Head: c.Hash == head, Branches: branches[c.Hash], Tags: tags[c.Hash]})
 	}
 	writeJSON(w, map[string]any{"commits": rows})
+}
+
+// version 报出服务的身份：应用名、版本、进程号、地址。
+//
+// 只监听本机，报进程号不会泄露什么；换来的是 stop 不必按端口猜进程，
+// 那样会把连上来的客户端（比如内置浏览器的网络进程）也算进去。
+func (s *Server) version(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, serviceIdentity{App: "fathom", Version: s.Version, PID: os.Getpid(), Addr: s.Addr})
+}
+
+// serviceIdentity 是 /api/version 的内容。
+type serviceIdentity struct {
+	App     string `json:"app"`
+	Version string `json:"version"`
+	PID     int    `json:"pid"`
+	Addr    string `json:"addr"`
 }
 
 func writeJSON(w http.ResponseWriter, v any) {

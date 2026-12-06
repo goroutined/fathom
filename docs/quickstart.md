@@ -7,7 +7,7 @@
 ```bash
 go install github.com/goroutined/fathom/engine/cmd/fathomctl@latest   # 需要 Go 1.24 或更新，以及 git
 fathomctl arch -repo /path/to/repo        # 不开浏览器，先把架构读出来
-fathomctl serve -repo /path/to/repo       # 起服务，浏览器打开 http://127.0.0.1:8899
+fathomctl start -repo /path/to/repo      # 后台起服务并打开浏览器，地图在 http://127.0.0.1:8899
 fathomctl upgrade                        # 以后更新用这一条
 ```
 
@@ -57,10 +57,14 @@ fathomctl version      # 当前是哪个版本；源码构建的会说明是源�
 ## 起服务看地图
 
 ```bash
-fathomctl serve                    # 打开首页，选仓库、选两个版本再进地图
-fathomctl serve -repo /path/to/repo  # 直接打开这个仓库
-fathomctl serve -addr 127.0.0.1:9000 # 端口被占时换一个
+fathomctl start                      # 后台起服务并打开浏览器；首页选仓库、选两个版本再进地图
+fathomctl start -repo /path/to/repo  # 直接打开这个仓库
+fathomctl status                     # 在不在跑、哪个版本、进程号、地址
+fathomctl stop                       # 停掉后台服务
+fathomctl serve                      # 前台运行，Ctrl-C 停；调试时用
 ```
+
+`start` 发现同一个端口上已经有当前版本的服务时不重复启动，只把页面打开；是别的版本时加 `-restart` 替换。端口被别的程序占着时它直接报错，不动任何进程。`stop` 只结束一个自己报了身份（`GET /api/version`）、进程号又对得上的服务，所以不会误杀别的程序；升级前起的旧版本报不出身份，它会让用户手动停。后台启动靠进程进入独立会话，不依赖外部命令或某一种 shell；Windows 暂不支持后台启动，用 `serve`。服务日志在缓存目录下的 `serve-<端口>.log`。
 
 服务只监听本机，读的是本地代码，不要暴露到网络上。一个服务能打开任意仓库，换仓库不用重启；模型改完代码，刷新页面就能看到新的结果。
 
@@ -74,7 +78,7 @@ fathomctl serve -addr 127.0.0.1:9000 # 端口被占时换一个
 | `/?repo=<仓库>&base=<ref>&target=<ref>` | 任意两个版本。`ref` 可以是分支名、tag 或提交哈希；`target` 不写就是工作区 |
 | `/?pick=<仓库绝对路径>` | 首页，并把对比选择器打开在这个仓库上 |
 
-页面从上到下是一条路：**架构图**（层和模块，点一个模块看它的上下游和包）→ **包视图**（点右侧的包进来，类型和它的方法排在一起，点符号在左栏看源码；右栏最上面固定着同组的包，点一个就切到下一个，不用回架构图）→ **文件窗口**（有改动的文件点开是源码和 diff 并排，点 diff 里的一行，源码跳到对应位置）。页头的下拉能换仓库、换基线、换目标；面包屑能点着往回走；Esc 关掉文件窗口。
+页面从上到下是一条路：**架构图**（层和模块，点一个模块看它的上下游和包）→ **包视图**（点右侧的包进来，类型和它的方法排在一起，点符号在左栏看源码；右栏最上面固定着同组的包，点一个就切到下一个，不用回架构图；两侧分组框里的「…还有 N 个」可以点开，这次新引入的外部依赖标着「新增」）→ **文件窗口**（有改动的文件点开是源码和 diff 并排，点 diff 里的一行，源码跳到对应位置）。页头的下拉能换仓库、换基线、换目标；面包屑能点着往回走；Esc 关掉文件窗口。
 
 层名、模块名、角色和备注都能在页面上直接点开改，改完立刻生效，写回仓库的 `.fathom/architecture.yaml`。
 
@@ -93,7 +97,10 @@ fathomctl serve -addr 127.0.0.1:9000 # 端口被占时换一个
 | `fathomctl [index] -repo <仓库> [-rebuild]` | 索引工作区并把图存进缓存；`-rebuild` 忽略缓存 | 统计信息到终端；`-json <文件>` 整张图、`-dot <文件>` 包依赖图 |
 | `fathomctl arch -repo <仓库> [-json] [-pkgs]` | 打印架构骨架：层、模块、模块间依赖、枢纽、循环依赖 | 只到标准输出。`-json` 输出 JSON；`-pkgs` 列出每个模块的全部包和每个包所在的层 |
 | `fathomctl diff -repo <仓库> [-base <ref>] [-target <ref>]` | 比较两个版本的结构变化，默认 HEAD → 工作区 | 报告到标准输出；`-json <文件>` 写文件 |
-| `fathomctl serve [-repo <仓库>] [-addr <地址>] [-base <ref>] [-target <ref>]` | 起本地服务，默认 `127.0.0.1:8899` | 网页 |
+| `fathomctl serve [-repo <仓库>] [-addr <地址>] [-base <ref>] [-target <ref>]` | 前台起本地服务，默认 `127.0.0.1:8899` | 网页 |
+| `fathomctl start`，参数同 `serve`，另有 `[-restart] [-open=false]` | 后台起服务并打开浏览器。已有当前版本的服务就不重复起；加 `-restart` 把别的版本换掉 | 服务在后台；版本、进程号、地址到终端 |
+| `fathomctl status [-addr <地址>]` | 报告服务在不在跑、哪个版本、进程号、地址 | 终端 |
+| `fathomctl stop [-addr <地址>]` | 停掉后台服务；端口上是别的程序时拒绝，不动任何进程 | 终端 |
 | `fathomctl view -repo <仓库> [-out <文件>] [-base <ref>] [-target <ref>]` | 生成一个自包含的 HTML 文件，双击就能看 | 文件，默认 `fathom.html`。只有图，不能点开代码 |
 | `fathomctl cache list` | 缓存在哪、多大、每个仓库有多少快照 | 终端 |
 | `fathomctl cache clean --repo <仓库> \| --all` | 删缓存 | 终端 |
@@ -110,6 +117,7 @@ fathomctl serve -addr 127.0.0.1:9000 # 端口被占时换一个
 
 | 接口 | 参数 | 返回 |
 |---|---|---|
+| `GET /api/version` | 无 | 服务的身份：`app`、`version`、`pid`、`addr`。`fathomctl start`、`stop`、`status` 靠它认出自己的服务 |
 | `GET /api/repo` | `repo` | 仓库信息：`path`、`name`、`branch`、`head`、`changed`（未提交的文件数）、`lang`（当前用的语言）、`langs`（所有可选语言）、`langAuto`（自动认出来的语言）、`langConfigured`（配置里写的）、`langError`、`local` 和 `remote`（分支）、`tags` |
 | `GET /api/log` | `repo`、`ref`（看哪个分支的历史）、`skip`、`n`（一页几条，最多 200） | 提交列表，每条有 `hash`、`short`、`head`、`branches`、`tags`、`author`、`time`、`subject` |
 | `GET /api/listdir` | `path`（目录，支持 `~`） | 这个目录下的子目录：`name`、`path`、`repo`（是不是 git 仓库）。用来让用户挑仓库 |
@@ -143,7 +151,9 @@ groups:
     label: 轮次编排
 ```
 
-带 `#` 的分组是自动拆出来的：一个目录里的包依赖方向不一致时，fathom 会把它按层拆成几片。代码变了拆法可能跟着变，这类键会比普通目录不稳定一些。个人备注不想提交的话，可以放在用户配置目录下的 `fathom/annotations/<仓库散列>.yaml`（macOS 在 `~/Library/Application Support/`，Linux 在 `~/.config/`），格式相同，会覆盖仓库级的同名标注。
+带 `#` 的分组是自动拆出来的：一个目录里的包依赖方向不一致时，fathom 会把它按层拆成几片。代码变了拆法可能跟着变，这类键会比普通目录不稳定一些；对不上任何模块的旧名字，`fathomctl arch` 会在末尾提醒。
+
+格式上只需要注意三点：不写空字符串（在页面上把名字清空，就是把这个键删掉），键按第一次写入的先后排列，缩进随意（页面上保存时沿用文件原来的缩进，新文件用两格）。在页面上改名字只动被改的那一处，注释和顺序都保留；手写文件里的空行和文件头的 `---` 会在第一次保存时去掉。个人备注文件里如果覆盖了同一个字段，在页面上改这个字段会把那条个人覆盖清掉，不然页面上看到的还是旧值。个人备注不想提交的话，可以放在用户配置目录下的 `fathom/annotations/<仓库散列>.yaml`（macOS 在 `~/Library/Application Support/`，Linux 在 `~/.config/`），格式相同，会覆盖仓库级的同名标注。
 
 ## 缓存
 

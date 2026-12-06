@@ -29,6 +29,8 @@ type ArchReport struct {
 	Module string `json:"module,omitempty"` // 包路径里可以去掉这个前缀
 	// Packages 是每个包所在的层号，和 groups 里的 band 同一套
 	Packages map[string]int `json:"packages"`
+	// Stale 是标注文件里对不上任何模块或层的键；没有就不出现这个字段
+	Stale []string `json:"stale,omitempty"`
 }
 
 // PackageBands 给每个包算出它在第几层，编号和分组上的 band 一致：0 是入口，数字越大越靠基础。
@@ -55,10 +57,11 @@ func PackageBands(a *arch.Architecture) map[string]int {
 
 // ArchTextOptions 是文本输出需要的几样上下文。
 type ArchTextOptions struct {
-	Repo         string // 仓库路径，写在开头
-	Lang         string // 语言
-	Module       string // 主模块名；包路径显示时去掉它，和页面一致
-	WithPackages bool   // 列出每个模块的全部包，以及每个包所在的层
+	Repo         string   // 仓库路径，写在开头
+	Lang         string   // 语言
+	Module       string   // 主模块名；包路径显示时去掉它，和页面一致
+	WithPackages bool     // 列出每个模块的全部包，以及每个包所在的层
+	Stale        []string // 标注文件里对不上任何模块或层的键
 }
 
 // ArchitectureText 把架构骨架排成纯文本。
@@ -199,6 +202,11 @@ func ArchitectureText(a *arch.Architecture, opt ArchTextOptions) string {
 			relCycle[i] = rel(p)
 		}
 		fmt.Fprintf(&b, "  %s\n", strings.Join(relCycle, " -> "))
+	}
+
+	if len(opt.Stale) > 0 {
+		fmt.Fprintf(&b, "\n标注提醒\n  .fathom/architecture.yaml 里有 %d 个名字对不上任何模块或层：%s\n", len(opt.Stale), strings.Join(opt.Stale, "、"))
+		b.WriteString("  代码变了拆法可能跟着变；现在的键以 fathomctl arch -json 的 groups[].path 和 bands[].index 为准\n")
 	}
 
 	if opt.WithPackages {

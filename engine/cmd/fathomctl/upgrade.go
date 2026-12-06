@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -80,14 +82,41 @@ func readSelfBuild(bi *debug.BuildInfo) selfBuild {
 	return b
 }
 
-// runGo 跑一条 go 命令，返回合并后的输出。测试会把它换成假的。
+// 两类 go 命令各给的时限。查版本只是一次网络请求；安装要下载和编译，慢机器上首次会久。
+var goTimeouts = struct {
+	check   time.Duration
+	install time.Duration
+}{60 * time.Second, 10 * time.Minute}
+
+// errGoTimeout 表示 go 命令超过时限还没完成。
+var errGoTimeout = errors.New("超过时限没有完成")
+
+// runGo 跑一条 go 命令，返回它的输出。测试会把它换成假的。
 //
 // 在临时目录里跑：当前目录的 go.mod、go.work、vendor 都不该影响查版本和安装。
 // 环境变量原样带过去，用户自己配的 GOPROXY、GOPRIVATE 才会生效。
-var runGo = func(args ...string) ([]byte, error) {
-	cmd := exec.Command("go", args...)
+// 标准错误边跑边打给用户，同时留一份用来报错：攒到最后才给的话，
+// 代理不通时用户面对的就是一片空白，分不清是在编译还是卡住了。
+// 超过时限先发中断，让 go 收拾它自己起的子进程；几秒内不退再强杀。
+var runGo = func(timeout time.Duration, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "go", args...)
 	cmd.Dir = os.TempDir()
-	return cmd.CombinedOutput()
+	cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
+	cmd.WaitDelay = 5 * time.Second
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = io.MultiWriter(&out, os.Stderr)
+	err := cmd.Run()
+	if ctx.Err() == context.DeadlineExceeded {
+		// 时限到了，go 是被中断才退出的：这个「退出原因」对用户没有意义，不写；有输出就带上最后几行
+		if detail := strings.TrimSpace(out.String()); detail != "" {
+			return out.Bytes(), fmt.Errorf("%w（%s），它最后的输出: %s", errGoTimeout, timeout, briefText(detail))
+		}
+		return out.Bytes(), fmt.Errorf("%w（%s）", errGoTimeout, timeout)
+	}
+	return out.Bytes(), err
 }
 
 // latest 问 Go 模块代理：fathom 最新发布的版本是什么。
@@ -98,8 +127,11 @@ func latest() (string, time.Time, error) {
 	if _, err := exec.LookPath("go"); err != nil {
 		return "", time.Time{}, fmt.Errorf("找不到 go 命令，检查和安装更新都需要它: %v", err)
 	}
-	out, err := runGo("list", "-m", "-json", selfModule+"@latest")
+	out, err := runGo(goTimeouts.check, "list", "-m", "-json", selfModule+"@latest")
 	if err != nil {
+		if errors.Is(err, errGoTimeout) {
+			return "", time.Time{}, fmt.Errorf("%w；多半是连不上 Go 模块代理，go env GOPROXY 可以看当前用的是哪个", err)
+		}
 		return "", time.Time{}, fmt.Errorf("go list 查询失败: %s", briefGoOutput(out, err))
 	}
 	var m struct {
@@ -149,7 +181,10 @@ func upgrade(w io.Writer, cur selfBuild, checkOnly bool) error {
 		return nil
 	}
 	fmt.Fprintln(w, "正在安装；第一次要编译，可能要几十秒")
-	if out, err := runGo("install", selfCommand+"@"+ver); err != nil {
+	if out, err := runGo(goTimeouts.install, "install", selfCommand+"@"+ver); err != nil {
+		if errors.Is(err, errGoTimeout) {
+			return fmt.Errorf("安装 %w；多半是网络不通，go env GOPROXY 可以看当前用的是哪个模块代理", err)
+		}
 		return fmt.Errorf("安装失败: %s", briefGoOutput(out, err))
 	}
 	fmt.Fprintf(w, "已更新   %s → %s\n", cur.Version, ver)
@@ -163,15 +198,21 @@ func upgrade(w io.Writer, cur selfBuild, checkOnly bool) error {
 	return nil
 }
 
-// label 是给人看的版本说法，起服务和报版本时用同一句。
+// label 是给人看的版本说法，起服务、报版本、比较版本都用它。
+//
+// 源码构建的没有版本号，只能用「提交号加有没有未提交的改动」来区分：
+// 同一个提交上改了代码重新构建，要能和之前起的那个服务区分开，start -restart 才知道该换。
 func (b selfBuild) label() string {
-	if !b.devel() {
+	switch {
+	case !b.devel():
 		return b.Version
-	}
-	if b.Commit != "" {
+	case b.Commit != "" && b.Dirty:
+		return "源码构建（提交 " + b.Commit + "，有未提交改动）"
+	case b.Commit != "":
 		return "源码构建（提交 " + b.Commit + "）"
+	default:
+		return "源码构建"
 	}
-	return "源码构建"
 }
 
 // commitTime 把提交时间写成括号里的一段话；拿不到时间就什么都不写。
@@ -189,12 +230,18 @@ func dirtyMark(dirty bool) string {
 	return ""
 }
 
-// briefGoOutput 把 go 命令的输出压成一行，太长就截断，报错时给用户看。
+// briefGoOutput 把 go 命令的输出压成一行，太长就截断，报错时给用户看；没有输出就用退出原因。
 func briefGoOutput(out []byte, err error) string {
 	s := strings.Join(strings.Fields(string(out)), " ")
 	if s == "" && err != nil {
 		s = err.Error()
 	}
+	return briefText(s)
+}
+
+// briefText 把一段文字压成一行并限制长度。
+func briefText(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
 	if r := []rune(s); len(r) > 300 {
 		return string(r[:300]) + "…"
 	}

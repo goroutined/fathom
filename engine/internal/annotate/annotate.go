@@ -53,60 +53,6 @@ func Load(repo string) (*File, error) {
 	return out, nil
 }
 
-// SaveRepo 写仓库级标注。
-//
-// 这是团队共享的那一份，进版本库，可评审。改完立刻生效，
-// 下次加载页面就会读到。
-func SaveRepo(repo string, f *File) error {
-	dir := filepath.Join(repo, ".fathom")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return fmt.Errorf("创建 .fathom 目录失败: %w", err)
-	}
-	data, err := yaml.Marshal(f)
-	if err != nil {
-		return fmt.Errorf("编码标注失败: %w", err)
-	}
-	p := filepath.Join(dir, "architecture.yaml")
-	return os.WriteFile(p, data, 0o644)
-}
-
-// SetGroupField 改一个组的一个字段（label / role / note），其余保持不动。
-//
-// field 为空时当作 label，兼容只传 label 的旧调用。
-func SetGroupField(repo, key, field, value string) error {
-	f, err := Load(repo)
-	if err != nil {
-		return err
-	}
-	if f.Groups == nil {
-		f.Groups = map[string]GroupAnno{}
-	}
-	g := f.Groups[key]
-	switch field {
-	case "role":
-		g.Role = value
-	case "note":
-		g.Note = value
-	default:
-		g.Label = value
-	}
-	f.Groups[key] = g
-	return SaveRepo(repo, f)
-}
-
-// SetBandLabel 改一条带的名字。
-func SetBandLabel(repo, key, label string) error {
-	f, err := Load(repo)
-	if err != nil {
-		return err
-	}
-	if f.Bands == nil {
-		f.Bands = map[string]string{}
-	}
-	f.Bands[key] = label
-	return SaveRepo(repo, f)
-}
-
 // SaveUser 把标注写到用户级文件。
 func SaveUser(repo string, f *File) error {
 	p, err := userPath(repo)

@@ -85,6 +85,7 @@
     display: inline-block; border: 1px solid var(--node-line); background: var(--node);
   }
   #legend i.changed { border-color: var(--changed-line); background: var(--changed); }
+  #legend i.new { border-color: #b9cfe6; background: #e3ecf7; }
 
   #panelResize {
     width: 5px; flex: none; cursor: col-resize;
@@ -305,6 +306,14 @@
   .focus-item-svg:hover { fill: #2c5f94; text-decoration: underline; }
   .focus-pill-svg { fill: var(--changed); stroke: var(--changed-line); }
   .focus-item-svg.changed { fill: #8a4d10; font-weight: 600; }
+  /* 这次新建的包、新引入的外部依赖：蓝色系，和「有改动」的橙色区分开，右边再写一个「新增」 */
+  .focus-pill-svg.new { fill: #e3ecf7; stroke: #b9cfe6; }
+  .focus-item-svg.new { fill: #2c5f94; font-weight: 600; }
+  .focus-new-svg { font-size: 11px; font-weight: 600; fill: #2c5f94; pointer-events: none; }
+  /* 「…还有 N 个」是开关：点开显示全部，再点收起 */
+  .focus-more-svg { font-size: 12.5px; fill: #2c5f94; cursor: pointer; pointer-events: all; font-family: ui-monospace, monospace; }
+  .focus-more-svg:hover { text-decoration: underline; }
+  .badge.new { color: #2c5f94; background: #eef4fb; border-color: #c3d6ea; }
 
   /* 文件窗口：打开时地图让位，左边看文件，右边详情列表当目录；关掉地图原样回来 */
   .code-pane {
@@ -417,6 +426,7 @@
     <div id="legend">
       <span><i></i>包</span>
       <span><i class="changed"></i>有变更</span>
+      <span title="这次新建的包，或者这次开始引用的外部依赖"><i class="new"></i>新增</span>
       <span>箭头 = 依赖方向</span>
     </div>
     <div id="hint">滚轮缩放 · 拖拽平移 · 点击模块下钻 · 右侧点文件或符号在左栏看代码</div>
@@ -490,6 +500,23 @@ function changeBadge(p) {
   const s = changedPkg.get(p);
   return s ? '+' + len(s.Added) + ' ~' + len(s.Modified) + ' −' + len(s.Removed) : '';
 }
+// 这个包是不是这次才出现：包节点本身是新增的。
+// 外部包出现这种情况，意思是有代码这次开始引用它，也就是新增了一个依赖；项目里的包则是这次新建的。
+function pkgNew(p) {
+  const s = changedPkg.get(p);
+  return !!s && (s.Added || []).some(x => x.Node && x.Node.kind === 'package');
+}
+// 一句话说明这个包改了什么：新建的包、新引入的依赖直接写「新增」，其余写增删的行数或符号数。
+// 不然外部包会显示成「+1 ~0 −0」，那个 1 是包节点自己，看了不知道是什么。
+function changeLabel(p) {
+  if (pkgNew(p) && !filesByPkg.has(p)) return '新增';
+  return changeBadge(p);
+}
+// 右栏里的小标签。有改动是橙色，「新增」是蓝色，文字也不同，不只靠颜色区分。
+function badgeHTML(p) {
+  const text = changeLabel(p);
+  return text ? `<span class="badge${text === '新增' ? ' new' : ''}">${esc(text)}</span>` : '';
+}
 
 (A.groups || []).forEach(g => {
   g.changed = (g.packages || []).filter(p => pkgChanged(p)).length;
@@ -509,6 +536,8 @@ let currentGroup = null;    // 模块视图当前组
 let selectedGroup = null;   // 架构视图选中的组
 let selectedPkg = null;     // 模块视图选中的包
 let expandedDeps = new Set(); // 已展开的依赖列表
+let expandedBoxes = new Set(); // 包页两侧被点开的分组框
+let focusPkg = null;           // 包页当前的中心包；换包时把展开状态清掉
 
 // ---------- 画布 ----------
 const svg = document.getElementById('svg');
@@ -731,10 +760,16 @@ function renderFocus() {
     return [...m.entries()].sort((a, b) => b[1].items.length - a[1].items.length);
   };
 
+  if (focusPkg !== p) { expandedBoxes = new Set(); focusPkg = p; }
+
   const left = groupBy(ins);
   const right = groupBy(outs);
-  const sideH = list => list.reduce((s, [, v]) => s + 40 + Math.min(v.items.length, 6) * 18 + 8, 0);
-  const h = Math.max(320, Math.max(sideH(left), sideH(right)) + PAD * 2 + 60);
+  // 一个分组框的高度：标题、列出来的包（没点开最多 6 个）、超过 6 个时底部那一行开关
+  const boxKey = (key, isLeft) => (isLeft ? 'L:' : 'R:') + key;
+  const shownCount = (key, v, isLeft) => expandedBoxes.has(boxKey(key, isLeft)) ? v.items.length : Math.min(v.items.length, 6);
+  const boxH = (key, v, isLeft) => 40 + shownCount(key, v, isLeft) * 18 + (v.items.length > 6 ? 18 : 0) + 8;
+  const sideH = (list, isLeft) => list.reduce((s, [key, v]) => s + boxH(key, v, isLeft), 0);
+  const h = Math.max(320, Math.max(sideH(left, true), sideH(right, false)) + PAD * 2 + 60);
   width = Math.max(760, FOCUS_BOX_W * 2 + 460 + PAD * 2);
   height = h;
 
@@ -748,7 +783,7 @@ function renderFocus() {
   center.setAttribute('class', 'focus-center-svg' + (changed ? ' changed' : ''));
   center.setAttribute('transform', `translate(${cx},${cy})`);
   const sub = `${len(symbolsByPkg[p])} 符号 · 依赖 ${outs.length} · 被依赖 ${ins.length}` +
-    (changed ? ` · 变更 ${changeBadge(p)}` : '');
+    (changed ? ` · ${changeLabel(p) === '新增' ? '新增' : '变更 ' + changeLabel(p)}` : '');
   center.innerHTML = `<rect width="260" height="60" rx="6"></rect>
     <text x="14" y="26" class="focus-name-svg">${esc(rel(p))}</text>
     <text x="14" y="46" class="focus-sub-svg">${esc(sub)}</text>`;
@@ -758,7 +793,9 @@ function renderFocus() {
   const drawSide = (list, x, isLeft) => {
     let y = PAD + 56;
     list.forEach(([key, v]) => {
-      const bh = 40 + Math.min(v.items.length, 6) * 18 + 8;
+      const id = boxKey(key, isLeft);
+      const open = expandedBoxes.has(id);
+      const bh = boxH(key, v, isLeft);
       const g2 = document.createElementNS(NS, 'g');
       g2.setAttribute('class', 'focus-group-svg');
       g2.setAttribute('transform', `translate(${x},${y})`);
@@ -784,7 +821,7 @@ function renderFocus() {
         // 包名太长会顶出分组框，截断加省略号，全名放悬停提示里
         let label = text;
         if (pkg) {
-          const maxW = FOCUS_BOX_W - 20;
+          const maxW = FOCUS_BOX_W - 20 - (pkgNew(pkg) ? 40 : 0);
           if (measureText(label, { bold: pkgChanged(pkg) }) > maxW) {
             while (label.length > 1 && measureText(label + '…', { bold: pkgChanged(pkg) }) > maxW) label = label.slice(0, -1);
             label += '…';
@@ -809,20 +846,30 @@ function renderFocus() {
         }
         g2.appendChild(t);
         if (pkg && pkgChanged(pkg)) {
-          t.setAttribute('class', cls + ' changed');
+          const isNew = pkgNew(pkg);
+          t.setAttribute('class', cls + (isNew ? ' new' : ' changed'));
           // 用 canvas 量宽度，不依赖布局时机：元素没进 DOM 时 getComputedTextLength 是 0
           const w = measureText(label, { bold: true });
           if (w > 0) {
             const pill = document.createElementNS(NS, 'rect');
             pill.setAttribute('x', 4);
             pill.setAttribute('y', y - 13);
-            pill.setAttribute('width', Math.min(w + 12, FOCUS_BOX_W - 8));
+            pill.setAttribute('width', Math.min(w + 12, FOCUS_BOX_W - (isNew ? 48 : 8)));
             pill.setAttribute('height', 18);
             pill.setAttribute('rx', 4);
-            pill.setAttribute('class', 'focus-pill-svg');
+            pill.setAttribute('class', 'focus-pill-svg' + (isNew ? ' new' : ''));
             pill.setAttribute('pointer-events', 'none');
             // 文字先进组，胶囊才能插到它前面
             g2.insertBefore(pill, t);
+          }
+          if (isNew) {
+            const tag = document.createElementNS(NS, 'text');
+            tag.setAttribute('x', FOCUS_BOX_W - 10);
+            tag.setAttribute('y', y);
+            tag.setAttribute('text-anchor', 'end');
+            tag.setAttribute('class', 'focus-new-svg');
+            tag.textContent = '新增';
+            g2.appendChild(tag);
           }
         }
       };
@@ -834,11 +881,23 @@ function renderFocus() {
       // 有变更的排前面：review 时先看它们
       const items = v.items.slice().sort((a, b) =>
         (pkgChanged(b) - pkgChanged(a)) || a.localeCompare(b));
-      items.slice(0, 6).forEach((it, i) => {
+      items.slice(0, shownCount(key, v, isLeft)).forEach((it, i) => {
         addText(10, 43 + i * 18, 'focus-item-svg', rel(it), it);
       });
       if (v.items.length > 6) {
-        addText(10, 43 + 6 * 18, 'focus-item-svg', `…还有 ${v.items.length - 6} 个`);
+        const more = document.createElementNS(NS, 'text');
+        more.setAttribute('x', 10);
+        more.setAttribute('y', 43 + shownCount(key, v, isLeft) * 18);
+        more.setAttribute('class', 'focus-more-svg');
+        more.textContent = open ? '收起 ▴' : `…还有 ${v.items.length - 6} 个 ▾`;
+        more.addEventListener('click', ev => {
+          ev.stopPropagation();
+          if (open) expandedBoxes.delete(id); else expandedBoxes.add(id);
+          // 框的高度变了，整张图跟着变，重新适配一次
+          render();
+          fit();
+        });
+        g2.appendChild(more);
       }
 
       // 连线
@@ -993,7 +1052,7 @@ function pkgRows(packages) {
       // 根目录下的包没有斜杠，dir 记成 '.'，此时短名就是它自己
       const short = dir === '.' ? r : r.slice(dir.length + 1);
       const c = pkgChanged(p);
-      const badge = c ? `<span class="badge">${esc(changeBadge(p))}</span>` : '';
+      const badge = c ? badgeHTML(p) : '';
       html += `<div class="row pkg-link" data-pkg="${esc(p)}" title="${esc(r)}"><span class="mark${c ? ' mod' : ''}">${c ? '●' : '·'}</span><span class="kind">包</span><span class="name">${esc(short)}</span>${badge}</div>`;
     });
   });
@@ -1022,7 +1081,7 @@ function siblingNav(p) {
     const mark = `<span class="mark${c ? ' mod' : ''}">${c ? '●' : '·'}</span>`;
     // 当前行把「包」这一格换成「当前」：用的是同一列，不占名字的宽度，也不只靠颜色区分
     const kind = `<span class="kind${x === p ? ' cur-kind' : ''}">${x === p ? '当前' : '包'}</span><span class="name">${esc(short)}</span>`;
-    const badge = c ? `<span class="badge">${esc(changeBadge(x))}</span>` : '';
+    const badge = c ? badgeHTML(x) : '';
     if (x === p) {
       html += `<div class="row pkg-row cur" title="当前包：${esc(r)}">${mark}${kind}${badge}</div>`;
       return;
@@ -1057,7 +1116,7 @@ function showPkg(p) {
   html += siblingNav(p);
   html += `<div class="pkg-title">${esc(p)}</div>`;
   html += `<div class="pkg-name">${esc(rel(p))}</div>`;
-  const badge = pkgChanged(p) ? ` · 变更 ${esc(changeBadge(p))}` : '';
+  const badge = pkgChanged(p) ? ` · ${esc(changeLabel(p) === '新增' ? '新增' : '变更 ' + changeLabel(p))}` : '';
   html += `<div class="counts">${syms.length} 个符号 · 依赖 ${len(pkgDeps.get(p))} · 被依赖 ${len(pkgRev.get(p))}${badge}</div>`;
 
   // 本次变更放最前面：文件级在前（git 看到的所有改动），符号级在后（结构上增删了什么）
@@ -1079,7 +1138,7 @@ function showPkg(p) {
     // 改过的包在依赖列表里也要认得出来
     show.forEach(x => {
       const c = pkgChanged(x);
-      inner += `<div class="row${c ? ' orphan' : ''}"><span class="mark${c ? ' mod' : ''}">${c ? '●' : mark}</span><span class="kind">包</span><span class="name">${esc(rel(x))}</span>${c ? `<span class="badge">${esc(changeBadge(x))}</span>` : ''}</div>`;
+      inner += `<div class="row${c ? ' orphan' : ''}"><span class="mark${c ? ' mod' : ''}">${c ? '●' : mark}</span><span class="kind">包</span><span class="name">${esc(rel(x))}</span>${c ? badgeHTML(x) : ''}</div>`;
     });
     if (!open && arr.length > 12) {
       inner += `<div class="more" data-rest="${esc(key)}">…还有 ${arr.length - 12} 个，点开展开</div>`;

@@ -9,7 +9,7 @@
 ```bash
 go install github.com/goroutined/fathom/engine/cmd/fathomctl@latest
 fathomctl arch -repo /path/to/repo        # 不开浏览器，先把架构读出来
-fathomctl serve -repo /path/to/repo       # 起服务，地图在 http://127.0.0.1:8899
+fathomctl start -repo /path/to/repo      # 后台起服务并打开浏览器，地图在 http://127.0.0.1:8899
 fathomctl upgrade                         # 以后更新用这一条；已是最新约一秒，有新版本才重装
 ```
 
@@ -40,8 +40,8 @@ fathom 是一个开源的本地工具，把一个代码仓库变成可下钻的�
 页面对人友好，命令行对 Agent 友好，两边是同一份数据。
 
 ```bash
-fathomctl serve                        # 首页：选仓库、按分支挑两个提交、再进地图
-fathomctl serve -repo /path/to/repo     # 直接打开一个仓库
+fathomctl start                        # 首页：选仓库、按分支挑两个提交、再进地图
+fathomctl start -repo /path/to/repo     # 直接打开一个仓库；后台运行，stop 停，status 看
 #   http://127.0.0.1:8899/?repo=/path/to/repo                            最近一次提交 → 工作区
 #   http://127.0.0.1:8899/?repo=/path/to/repo&base=main                  main 的分叉点 → 工作区
 #   http://127.0.0.1:8899/?repo=/path/to/repo&base=main&target=feat/x    预判 PR
