@@ -1288,6 +1288,7 @@ function renderFocus() {
   // 粗细跟着框标题右边那个数字走：对方模块里涉及的包越多越粗。悬停提示里再给条数。
   // 汇总线的接点画在框上面（框画完再画），不然伸进框里的那一小截被框的底色盖住
   const modJoins = [];
+  const joinSeen = new Set();
   // 「查看」标记最后画在所有框的上面：它标的是右栏正在显示的那个，框或行因为没被选中变暗时它也不该跟着暗
   const viewMarks = [];
   if (midSel) {
@@ -1305,11 +1306,25 @@ function renderFocus() {
       tip.textContent = `${b.list.length} 个包，${pairs} 条依赖`;
       path.appendChild(tip);
       gLinks.appendChild(path);
-      // 两头的接点：发起的那头在 x1，落点在 x2。dir 是那一小截伸进框里的方向
-      modJoins.push([x1, y1, -1], [x2, y2, 1]);
+      // 两头的接点：发起的那头在 x1，落点在 x2。dir 是那一小截伸进框里的方向。
+      // 同一个点上只画一个（不摊开时所有线共用一个点）
+      const addJoin = (x, y, dir) => {
+        const k = x + '|' + y + '|' + dir;
+        if (joinSeen.has(k)) return;
+        joinSeen.add(k);
+        modJoins.push([x, y, dir]);
+      };
+      addJoin(x1, y1, -1);
+      addJoin(x2, y2, 1);
     };
-    // 当前模块框这一头的落点：从标题下面到底部上面，按对方框的上下顺序均分
-    const spreadY = list => list.map((_, i) => mid.y + 13 + (mid.h - 23) * (list.length > 1 ? i / (list.length - 1) : 0.5));
+    // 当前模块框这一头的落点：从标题下面到底部上面，按对方框的上下顺序均分。
+    // 框太矮、摊不开（间距不到 14 像素）时不摊：全部从标题中线上的同一个点进出，只画一个接点。
+    // 不然一排圆点和伸进框里的短线叠在一起，成了一道梳子
+    const spreadY = list => {
+      const n = list.length, usable = mid.h - 23;
+      if (n > 1 && usable / (n - 1) >= 14) return list.map((_, i) => mid.y + 13 + usable * i / (n - 1));
+      return list.map(() => mid.y + 13);
+    };
     const ys = spreadY(left), yd = spreadY(right);
     left.forEach((b, i) => modLink(b, leftX + boxW, b.y + 13, midX, ys[i], b.id, 'mid'));
     right.forEach((b, i) => modLink(b, midX + midW, yd[i], rightX, b.y + 13, 'mid', b.id));
