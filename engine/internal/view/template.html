@@ -249,6 +249,21 @@
     font-size: 13px; color: var(--muted); margin: 8px 0 2px;
     font-family: ui-monospace, "SF Mono", Menlo, monospace;
   }
+  /* 包页右栏最上面的「同组的包」：固定在顶上不滚走，详情在它下面滚；列表太长时列表自己滚。
+     负的 top 和外边距是为了盖住面板自带的内边距，不然滚动时内容会从上面那条缝里露出来。 */
+  .sec.pkg-nav {
+    position: sticky; top: -18px; z-index: 3;
+    margin: -18px -20px 6px; padding: 18px 20px 8px;
+    background: var(--panel); border-bottom: 1px solid var(--line);
+  }
+  .sec.pkg-nav > h2 { margin: 0 0 4px; }
+  .sec.pkg-nav .sec-body { max-height: 38vh; overflow-y: auto; overflow-x: hidden; padding: 0 5px; margin: 0 -5px; }
+  /* 行靠负外边距把热区加宽到面板边；列表体用同样的内边距接住，行就不会撑出横向滚动 */
+  .sec.pkg-nav.folded { margin-bottom: 0; padding-bottom: 6px; }
+  .pkg-row { padding: 4px 5px; margin: 0 -5px; border-radius: 3px; }
+  /* 当前包不是链接：底色、左侧竖条、加粗，再把「包」那一格写成「当前」，不只靠颜色 */
+  .pkg-row.cur { background: #eef4fb; box-shadow: inset 3px 0 0 #2c5f94; font-weight: 600; }
+  .cur-kind { color: #2c5f94; }
   .note.file { font-family: ui-monospace, monospace; font-size: 11px; }
   .note.warn { color: #c0392b; font-weight: 600; }
 
@@ -541,6 +556,15 @@ function clearCanvas() { gLinks.innerHTML = ''; gBoxes.innerHTML = ''; }
 // ---------- 架构视图 ----------
 const BOX_W = 182, BOX_H = 48, BOX_GAP = 26, BAND_H = 104, PAD = 40, LABEL_W = 96;
 
+// 模块第二行写「位置 · N 包」。位置太长时从左边截，保留离它最近的几级目录，后面的统计不动。
+function whereLine(where, stat) {
+  const max = 32;
+  if (!where) return stat;
+  if (where.length + stat.length + 3 <= max) return where + ' · ' + stat;
+  const room = Math.max(4, max - stat.length - 4);
+  return '…' + where.slice(where.length - room) + ' · ' + stat;
+}
+
 function renderArch() {
   clearCanvas();
   const K = A.bands.length;
@@ -601,12 +625,13 @@ function renderArch() {
     box.setAttribute('rx', 6);
     el.appendChild(box);
 
-    // 名字拆两行：第一行短名，第二行父路径。
-    // 一行放不下 internal/app/turnadapter/event 这种，截断又会丢掉最有信息量的那段。
-    const full = g.label || g.display || g.path;
-    const slash = full.lastIndexOf('/');
-    const head = slash >= 0 ? full.slice(slash + 1) : full;
-    const parent = slash >= 0 ? full.slice(0, slash) : '';
+    // 名字拆两行。没起别名时，第一行是路径的最后一段，第二行是父路径。
+    // 起了别名后名字换成了人话，原来的路径只能整条放回第二行，不然看图的人不知道它在仓库的哪里。
+    const fullPath = g.path || '';
+    const nameText = g.label || g.display || fullPath;
+    const slash = nameText.lastIndexOf('/');
+    const head = g.label || (slash >= 0 ? nameText.slice(slash + 1) : nameText);
+    const where = g.label ? fullPath : (slash >= 0 ? nameText.slice(0, slash) : '');
 
     const name = document.createElementNS(NS, 'text');
     name.setAttribute('x', 12);
@@ -615,20 +640,18 @@ function renderArch() {
     name.textContent = head.length > 24 ? head.slice(0, 23) + '…' : head;
     el.appendChild(name);
 
+    let stat = len(g.packages) + ' 包';
+    if (g.changed) stat += ' · ' + g.changed + ' 变更';
     const sub = document.createElementNS(NS, 'text');
     sub.setAttribute('x', 12);
     sub.setAttribute('y', 36);
     sub.setAttribute('class', 'grp-sub-svg');
-    let subText = '';
-    if (parent) subText += parent + ' · ';
-    subText += len(g.packages) + ' 包';
-    if (g.changed) subText += ' · ' + g.changed + ' 变更';
-    sub.textContent = subText.length > 32 ? subText.slice(0, 31) + '…' : subText;
+    sub.textContent = whereLine(where, stat);
     el.appendChild(sub);
 
-    // 悬浮显示完整路径
+    // 悬浮显示：起了别名的，别名和完整路径都给
     const tip = document.createElementNS(NS, 'title');
-    tip.textContent = full;
+    tip.textContent = g.label ? g.label + '\n' + fullPath : nameText;
     el.appendChild(tip);
 
     // 展开箭头
@@ -977,11 +1000,61 @@ function pkgRows(packages) {
   return html;
 }
 
+// 包页右栏最上面：当前包所在的组里还有哪些包。
+// 固定不滚走，点一个就换中间的图和下面的详情，不用回架构图再进一次。
+// 只有一个包的组没有可切换的对象，不画这块。
+function siblingNav(p) {
+  const g = moduleOfPkg.get(p);
+  const all = (g && g.packages || []).slice();
+  if (all.length < 2) return '';
+  // 有改动的排前面：进包页多半是来 review 的，这份列表正好当检查清单；其余按路径。
+  all.sort((a, b) => (pkgChanged(b) - pkgChanged(a)) || a.localeCompare(b));
+  let html = '', lastDir = null;
+  all.forEach(x => {
+    const r = rel(x);
+    const dir = r.includes('/') ? r.slice(0, r.lastIndexOf('/')) : '.';
+    if (dir !== lastDir) {
+      html += `<div class="dir-head">${esc(dir === '.' ? '（根目录）' : dir)}</div>`;
+      lastDir = dir;
+    }
+    const short = dir === '.' ? r : r.slice(dir.length + 1);
+    const c = pkgChanged(x);
+    const mark = `<span class="mark${c ? ' mod' : ''}">${c ? '●' : '·'}</span>`;
+    // 当前行把「包」这一格换成「当前」：用的是同一列，不占名字的宽度，也不只靠颜色区分
+    const kind = `<span class="kind${x === p ? ' cur-kind' : ''}">${x === p ? '当前' : '包'}</span><span class="name">${esc(short)}</span>`;
+    const badge = c ? `<span class="badge">${esc(changeBadge(x))}</span>` : '';
+    if (x === p) {
+      html += `<div class="row pkg-row cur" title="当前包：${esc(r)}">${mark}${kind}${badge}</div>`;
+      return;
+    }
+    html += `<div class="row pkg-link pkg-row" data-pkg="${esc(x)}" title="${esc(r)}">${mark}${kind}${badge}</div>`;
+  });
+  return sec('pkg:siblings', `同组的包 · ${all.length}`, html, 'plain pkg-nav');
+}
+
+// 列表每次换包都会重建，滚动位置会丢，先放回去；
+// 当前包落在看不见的位置时（比如从中间的图切过来），把它滚到中间。
+function keepNavInView(top) {
+  const nav = panel.querySelector('.pkg-nav .sec-body');
+  if (!nav) return;
+  nav.scrollTop = top;
+  const cur = nav.querySelector('.cur');
+  if (!cur) return;
+  const nr = nav.getBoundingClientRect(), cr = cur.getBoundingClientRect();
+  if (!nr.height || (cr.top >= nr.top && cr.bottom <= nr.bottom)) return;
+  nav.scrollTop += cr.top - nr.top - nr.clientHeight / 2;
+}
+
 function showPkg(p) {
   const syms = symbolsByPkg[p] || [];
   const d = changedPkg.get(p);
   const fs = filesByPkg.get(p) || [];
+  // 面包屑和下面的切换都以包真正所在的组为准
+  if (moduleOfPkg.get(p)) currentGroup = moduleOfPkg.get(p);
+  const navOld = panel.querySelector('.pkg-nav .sec-body');
+  const navTop = navOld ? navOld.scrollTop : 0;
   let html = '';
+  html += siblingNav(p);
   html += `<div class="pkg-title">${esc(p)}</div>`;
   html += `<div class="pkg-name">${esc(rel(p))}</div>`;
   const badge = pkgChanged(p) ? ` · 变更 ${esc(changeBadge(p))}` : '';
@@ -1017,6 +1090,7 @@ function showPkg(p) {
   listDeps('被依赖', (pkgRev.get(p) || []).slice().sort(), '↑', 'rev');
 
   panel.innerHTML = html;
+  keepNavInView(navTop);
   markActive();
 }
 

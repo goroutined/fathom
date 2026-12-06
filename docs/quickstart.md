@@ -8,6 +8,7 @@
 go install github.com/goroutined/fathom/engine/cmd/fathomctl@latest   # 需要 Go 1.24 或更新，以及 git
 fathomctl arch -repo /path/to/repo        # 不开浏览器，先把架构读出来
 fathomctl serve -repo /path/to/repo       # 起服务，浏览器打开 http://127.0.0.1:8899
+fathomctl upgrade                        # 以后更新用这一条
 ```
 
 `go install` 把 `fathomctl` 放在 `$(go env GOPATH)/bin`，这个目录要在 PATH 里。不想安装也可以直接从源码跑，见下面「安装」。
@@ -42,6 +43,17 @@ go build -o ~/bin/fathomctl ./engine/cmd/fathomctl     # 或者免安装：go ru
 
 验证：拿任意一个仓库跑 `fathomctl arch -repo <仓库路径>`，能打印出层和模块就是装好了。第一次索引一个十万行的仓库大约一秒。
 
+## 更新
+
+```bash
+fathomctl upgrade      # 和 Go 模块代理上的最新版本比；已是最新约一秒，有新版本才重装
+fathomctl version      # 当前是哪个版本；源码构建的会说明是源码构建
+```
+
+`upgrade` 用 `go list -m -json` 查最新版本，走的是你自己的 Go 环境配置（`GOPROXY`、`GOPRIVATE`）。仓库还没有 tag，所以最新版本就是主干最新提交，每推送一次，别人就能升到新的。更新成功后会清空索引缓存：旧版本生成的索引可能和新版本对不上，下次打开各仓库时重建，各需一两秒。它只在你运行时更新，不会在别的命令里悄悄替换自己。
+
+两个要知道的现象。模块代理刷新有延迟，刚推送的提交可能要过几分钟才查得到；要立刻拿到就临时加 `GOPROXY=direct`。从源码构建的程序（`go build`、`go run`、`go install ./engine/cmd/fathomctl`）没有可信的版本号，`upgrade` 会说明这一点，更新方式还是拉取代码后重新构建。
+
 ## 起服务看地图
 
 ```bash
@@ -62,7 +74,7 @@ fathomctl serve -addr 127.0.0.1:9000 # 端口被占时换一个
 | `/?repo=<仓库>&base=<ref>&target=<ref>` | 任意两个版本。`ref` 可以是分支名、tag 或提交哈希；`target` 不写就是工作区 |
 | `/?pick=<仓库绝对路径>` | 首页，并把对比选择器打开在这个仓库上 |
 
-页面从上到下是一条路：**架构图**（层和模块，点一个模块看它的上下游和包）→ **包视图**（点右侧的包进来，类型和它的方法排在一起，点符号在左栏看源码）→ **文件窗口**（有改动的文件点开是源码和 diff 并排，点 diff 里的一行，源码跳到对应位置）。页头的下拉能换仓库、换基线、换目标；面包屑能点着往回走；Esc 关掉文件窗口。
+页面从上到下是一条路：**架构图**（层和模块，点一个模块看它的上下游和包）→ **包视图**（点右侧的包进来，类型和它的方法排在一起，点符号在左栏看源码；右栏最上面固定着同组的包，点一个就切到下一个，不用回架构图）→ **文件窗口**（有改动的文件点开是源码和 diff 并排，点 diff 里的一行，源码跳到对应位置）。页头的下拉能换仓库、换基线、换目标；面包屑能点着往回走；Esc 关掉文件窗口。
 
 层名、模块名、角色和备注都能在页面上直接点开改，改完立刻生效，写回仓库的 `.fathom/architecture.yaml`。
 
@@ -85,6 +97,8 @@ fathomctl serve -addr 127.0.0.1:9000 # 端口被占时换一个
 | `fathomctl view -repo <仓库> [-out <文件>] [-base <ref>] [-target <ref>]` | 生成一个自包含的 HTML 文件，双击就能看 | 文件，默认 `fathom.html`。只有图，不能点开代码 |
 | `fathomctl cache list` | 缓存在哪、多大、每个仓库有多少快照 | 终端 |
 | `fathomctl cache clean --repo <仓库> \| --all` | 删缓存 | 终端 |
+| `fathomctl version` | 当前程序是哪个版本；源码构建的会说明是源码构建 | 终端 |
+| `fathomctl upgrade [-check]` | 和 Go 模块代理上的最新版本比较，不一样就重装并清空索引缓存；`-check` 只报告、不安装 | 终端 |
 
 `arch -json` 的顶层字段：`repo`、`lang`、`module`；`bands` 是层（`index`，第 0 层是入口）；`groups` 是模块（`path` 是键、`display` 是显示名、`band` 是所在层、`min/max` 是层的范围、`packages` 是包路径、`inDegree/outDegree` 是被依赖和依赖的次数、`label/role/note` 是人写的标注）；`edges` 是模块间依赖（`from` 使用方、`to` 被使用方、`count` 是两边有导入关系的包的对数、`violation` 表示底层反过来依赖了更靠入口的模块、`mutual` 表示互相依赖）；`hubs` 是被依赖最多的包；`cycles` 是循环依赖的路径；`packages` 是每个包所在的层。
 

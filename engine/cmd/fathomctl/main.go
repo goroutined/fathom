@@ -52,6 +52,12 @@ func main() {
 		case "arch":
 			runArch(os.Args[2:])
 			return
+		case "upgrade":
+			runUpgrade(os.Args[2:])
+			return
+		case "version", "-v", "-version", "--version":
+			runVersion()
+			return
 		}
 	}
 	runIndex(os.Args[1:])
@@ -544,6 +550,7 @@ func runServe(args []string) {
 	if dir, err := store.CacheDir(); err == nil {
 		fmt.Printf("缓存   %s（%s）\n", dir, store.HumanSize(store.DirSize(dir)))
 	}
+	fmt.Printf("版本   %s\n", currentBuild().label())
 	fmt.Printf("首页   http://%s/\n", *addr)
 	if defRepo != "" {
 		q := url.Values{}

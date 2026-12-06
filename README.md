@@ -10,9 +10,10 @@
 go install github.com/goroutined/fathom/engine/cmd/fathomctl@latest
 fathomctl arch -repo /path/to/repo        # 不开浏览器，先把架构读出来
 fathomctl serve -repo /path/to/repo       # 起服务，地图在 http://127.0.0.1:8899
+fathomctl upgrade                         # 以后更新用这一条；已是最新约一秒，有新版本才重装
 ```
 
-全部命令、地址参数、HTTP 接口和配置文件见 [docs/quickstart.md](docs/quickstart.md)。从源码构建、换端口、指定对比的两个版本，都在那里。
+全部命令、地址参数、HTTP 接口和配置文件见 [docs/quickstart.md](docs/quickstart.md)。从源码构建、更新、换端口、指定对比的两个版本，都在那里。
 
 ## 让 Agent 用它
 
@@ -48,6 +49,7 @@ fathomctl serve -repo /path/to/repo     # 直接打开一个仓库
 fathomctl arch -repo /path/to/repo      # 架构骨架打到标准输出，-json 出 JSON
 fathomctl diff -repo /path/to/repo      # 两个版本之间结构的变化，-base/-target 指定两端
 fathomctl cache list                   # 缓存在哪、多大；cache clean 删
+fathomctl upgrade                    # 检查并更新到最新版本
 ```
 
 ## arch 长什么样
