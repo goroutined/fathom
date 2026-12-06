@@ -17,32 +17,45 @@
     --changed-line: #e8a45c;
     --edge: #c8c8c3;
     --edge-hot: #e8a45c;
+    --cycle: #c0392b;
   }
   * { box-sizing: border-box; }
   html, body { height: 100%; }
+  /* 页面竖着分两块：页头按内容撑高，main 占剩下的。原来 main 的高度按页头 63 像素硬算，页头一改就对不上 */
   body {
     margin: 0;
+    display: flex; flex-direction: column;
     background: var(--bg);
     color: var(--text);
     font: 13px/1.5 -apple-system, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
   }
   header {
-    padding: 12px 20px;
+    padding: 10px 20px 8px;
     border-bottom: 1px solid var(--line);
     background: var(--panel);
+    flex: none;
   }
-  h1 { margin: 0; font-size: 14px; font-weight: 600; letter-spacing: .2px; }
-  .summary { min-width: 0; color: var(--muted); font-size: 14px; }
-  .head-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  h1 { margin: 0 4px 0 0; font-size: 15px; font-weight: 700; letter-spacing: .2px; }
+  .summary { min-width: 0; padding: 2px 0; color: var(--muted); font-size: 14px; }
+  /* 页头第一行：仓库和对比。控件要够大够显眼：原来是 13 像素的小字和几乎看不出边框的下拉框 */
+  .head-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .hdr-btn {
+    font: 600 13.5px/1.2 -apple-system, "PingFang SC", system-ui, sans-serif; color: #2c5f94;
+    padding: 7px 12px; border: 1px solid #b7c2cf; border-radius: 6px; background: #fff; cursor: pointer;
+  }
+  .hdr-btn:hover { border-color: #2c5f94; background: #eef4fb; }
   .hdr-sel {
-    font: 13px/1.4 -apple-system, "PingFang SC", system-ui, sans-serif; color: var(--text);
-    padding: 3px 6px; border: 1px solid var(--line); border-radius: 5px; background: #fff; max-width: 360px;
+    font: 14px/1.3 -apple-system, "PingFang SC", system-ui, sans-serif; color: var(--text);
+    padding: 6px 10px; border: 1px solid #b7c2cf; border-radius: 6px; background: #fff; max-width: 420px; min-height: 34px;
   }
-  .hdr-sel:hover { border-color: var(--node-line); }
+  .hdr-sel:hover { border-color: #2c5f94; }
+  .hdr-label { margin-left: 10px; font-weight: 600; font-size: 13.5px; color: var(--muted); }
+  .hdr-branch {
+    font: 500 12.5px/1.4 ui-monospace, "SF Mono", Menlo, monospace; color: #2c5f94;
+    background: #eef4fb; border: 1px solid #c3d6ea; border-radius: 10px; padding: 1px 9px;
+  }
   .cache { margin-left: auto; color: var(--muted); font: 12.5px/1.4 ui-monospace, "SF Mono", Menlo, monospace; }
-  .home-link { font-size: 13px; color: #2c5f94; cursor: pointer; }
-  .home-link:hover { text-decoration: underline; }
-  .cmp { color: var(--muted); font-size: 13px; }
+  .cmp { color: var(--muted); font-size: 14px; }
   .inline-input { font: 13px/1.4 ui-monospace, "SF Mono", Menlo, monospace; padding: 3px 6px; border: 1px solid #2c5f94; border-radius: 5px; width: 300px; color: var(--text); }
   .inline-edit {
     position: absolute; z-index: 20;
@@ -50,6 +63,35 @@
     border: 1px solid #2c5f94; border-radius: 4px; background: #fff; color: var(--text);
   }
   .summary a { color: #2c5f94; cursor: pointer; }
+  /* 架构图上选中的模块框右侧冒出两个圆气泡（改名、进入视图），竖排。HTML 浮层，不随图缩放；图平移缩放时跟着框走。
+     气泡从框的边沿朝着背离框中心的方向弹出来，冲过头再弹回来（动画在脚本里用 Web Animations 按
+     每个气泡自己的方向算，约 420 毫秒）。改名时气泡从中劈开：左半圆留在原地，向右展开成一个胶囊，中间是输入框、右边是确认和取消 */
+  .grp-tools { position: absolute; z-index: 15; width: 0; height: 0; pointer-events: none; }
+  .tool-bubble {
+    position: absolute; width: 48px; height: 48px; border-radius: 50%; border: none; cursor: pointer; padding: 0;
+    background: rgba(255,255,255,.92); box-shadow: 0 2px 8px rgba(28,28,26,.16); color: #2c5f94; pointer-events: auto;
+    display: inline-flex; align-items: center; justify-content: center;
+    transition: transform .12s, background .12s;
+  }
+  .tool-bubble:hover { background: #fff; color: #1c4f86; transform: scale(1.08); }
+  .tool-bubble svg { width: 20px; height: 20px; }
+  .grp-rename {
+    position: absolute; z-index: 16; height: 48px; border-radius: 24px; overflow: hidden; box-sizing: border-box;
+    background: rgba(255,255,255,.97); box-shadow: 0 2px 10px rgba(28,28,26,.18);
+    display: flex; align-items: center; padding-right: 4px;
+  }
+  .grp-rename .cap { width: 48px; height: 48px; flex: none; display: inline-flex; align-items: center; justify-content: center; color: #2c5f94; }
+  .grp-rename .cap svg { width: 20px; height: 20px; }
+  .grp-rename input {
+    flex: 1 1 auto; min-width: 0; font: 14px/1.4 ui-monospace, "SF Mono", Menlo, monospace; color: var(--text);
+    border: none; outline: none; background: transparent; padding: 0 6px;
+  }
+  .grp-rename button {
+    width: 40px; height: 40px; border-radius: 50%; border: none; background: transparent; color: #2c5f94; cursor: pointer;
+    flex: none; display: inline-flex; align-items: center; justify-content: center; padding: 0;
+  }
+  .grp-rename button:hover { background: #e3ecf7; }
+  .grp-rename button svg { width: 16px; height: 16px; }
   /* 切仓库、切对比要跳页面，服务端可能要索引几秒。盖一层转圈，别让人以为没反应 */
   .loading {
     position: fixed; inset: 0; z-index: 100; display: none; align-items: center; justify-content: center; gap: 12px;
@@ -58,27 +100,40 @@
   .loading.on { display: flex; }
   .spin { width: 18px; height: 18px; border: 2px solid #b9d0ea; border-top-color: #2c5f94; border-radius: 50%; animation: spin .8s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
-  .crumb { font-size: 14px; color: var(--muted); font-family: ui-monospace, monospace; }
-  .crumb:empty { display: none; }
-  .crumb-item { color: #2c5f94; cursor: pointer; }
-  .crumb-item:hover { text-decoration: underline; }
-  .crumb-sep { margin: 0 6px; color: #c0c0bb; }
-  .crumb-cur { color: var(--text); font-weight: 600; }
-  main { display: flex; height: calc(100% - 63px); }
+  /* 页头第二行：面包屑（固定在页头，不跟图动）· 当前页的基础信息 · 图例。
+     能点的段是蓝色、悬停有底色；最后一段是当前页，加粗黑色 */
+  /* 面包屑做成一条带底色的导航条：最前面一个定位图标，能点的段是白底蓝字的块，当前页是深蓝色的块，
+     一眼能看出这是一条路径、哪几段能点。原来就是一行字，混在旁边的说明里认不出来 */
+  .crumb {
+    display: inline-flex; align-items: center; flex-wrap: wrap; gap: 3px; max-width: 100%;
+    padding: 3px 6px 3px 9px; background: #f4f6f9; border: 1px solid #dfe5ec; border-radius: 8px;
+    font-size: 14px; font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  }
+  .crumb-pin { width: 14px; height: 14px; margin-right: 3px; flex: none; color: #2c5f94; }
+  .crumb-item {
+    color: #2c5f94; cursor: pointer; font-weight: 600;
+    padding: 2px 9px; border-radius: 5px; background: #fff; border: 1px solid #c3d6ea;
+    max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .crumb-item:hover { background: #e3ecf7; border-color: #2c5f94; color: #1c4f86; }
+  .crumb-sep { color: #9aa5b1; margin: 0 2px; font-weight: 700; }
+  .crumb-cur {
+    color: #fff; font-weight: 700; padding: 2px 10px; border-radius: 5px; background: #2c5f94;
+    max-width: 520px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  main { display: flex; flex: 1 1 auto; min-height: 0; }
   #stage { flex: 1; position: relative; overflow: hidden; cursor: grab; }
   #stage.dragging { cursor: grabbing; }
   #stage svg { display: block; width: 100%; height: 100%; }
-  #hint {
-    position: absolute; left: 14px; bottom: 12px;
-    color: var(--muted); font-size: 11px;
-    background: rgba(255,255,255,.85); padding: 3px 8px; border-radius: 4px;
-    pointer-events: none;
-  }
-  /* 图例放在页头的摘要那一行的右边。原来浮在画布右上角，会压住图里靠上的框 */
-  .summary-row { display: flex; align-items: center; justify-content: space-between; gap: 4px 24px; flex-wrap: wrap; margin-top: 3px; }
-  #legend { display: inline-flex; align-items: center; flex: none; font-size: 12.5px; color: var(--muted); white-space: nowrap; }
+  /* 图例和操作说明放在页头第二行的最右边，上下两行，信息集中在一处。
+     原来操作说明浮在画布左下角、图例在页头右边，两处分开 */
+  .summary-row { display: flex; align-items: center; gap: 4px 18px; flex-wrap: wrap; margin-top: 8px; }
+  #help { margin-left: auto; display: flex; flex-direction: column; align-items: flex-end; gap: 2px; flex: none; font-size: 12.5px; color: var(--muted); }
+  #legend { display: inline-flex; align-items: center; white-space: nowrap; }
   body.viewing-code #legend { display: none; }
+  #hint { white-space: nowrap; }
   #legend span { display: inline-flex; align-items: center; margin-right: 14px; }
+  #legend [hidden] { display: none; }
   #legend i {
     width: 10px; height: 10px; border-radius: 2px; margin-right: 5px;
     display: inline-block; border: 1px solid var(--node-line); background: var(--node);
@@ -98,14 +153,27 @@
     padding: 18px 20px 40px;
   }
   .empty { color: var(--muted); font-size: 14px; margin-top: 8px; }
-  /* 右栏开头的一个小标签，说明这一屏是「模块」还是「包」。颜色不同，字也不同 */
-  .kicker {
-    display: inline-block; margin: 0 0 6px; padding: 1px 8px; border-radius: 3px;
-    font: 600 12.5px/1.5 -apple-system, "PingFang SC", system-ui, sans-serif; letter-spacing: .5px;
+  /* 右栏的头部：类型、名字、路径、计数。名字是第一个大元素，左边一条色条表示类型 */
+  .phead { padding: 6px 0 10px 12px; margin: 0 0 10px; border-left: 4px solid #9a9a95; }
+  .phead.pkg { border-left-color: #2c5f94; }
+  .phead.grp { border-left-color: #7a5fb5; }
+  .phead.out { border-left-color: #9a9a95; }
+  .phead-type { display: flex; align-items: center; gap: 8px; font: 600 13px/1.4 -apple-system, "PingFang SC", system-ui, sans-serif; letter-spacing: 3px; margin-bottom: 2px; }
+  /* 「查看」标记：一个右边带竖条的方框（侧栏的样子）。图上带这个标记的元素，就是右栏正在显示的详情 */
+  .view-mark { display: inline-block; width: 15px; height: 12px; flex: none; }
+  .view-mark rect { fill: #fff; stroke: #334155; stroke-width: 1.4; }
+  .view-mark .strip { fill: #334155; stroke: none; }
+  .phead.pkg .phead-type { color: #2c5f94; }
+  .phead.grp .phead-type { color: #6b4fa0; }
+  .phead.out .phead-type { color: #6b6b66; }
+  .phead-name { font-size: 18px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
+  .phead-path {
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-size: 13px; color: var(--muted); word-break: break-all; line-height: 1.5; margin-top: 3px;
   }
-  .kicker.pkg { color: #1c4f86; background: #e3ecf7; border: 1px solid #b9cfe6; }
-  .kicker.grp { color: #4a3570; background: #efe9f7; border: 1px solid #d4c6ea; }
-  .kicker.out { color: #5a5a55; background: #f1f1ee; border: 1px solid #dcdcda; }
+  .phead .counts { margin-top: 6px; }
+  .phead-go { display: inline-block; margin-top: 8px; font-size: 13.5px; color: #2c5f94; cursor: pointer; }
+  .phead-go:hover { text-decoration: underline; }
   /* 依赖列表里的模块小标题：带一个「组」字，和下面「包」的行区分 */
   .grp-head {
     display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); margin: 8px 0 2px;
@@ -115,12 +183,6 @@
     font: 600 11.5px/1.4 -apple-system, "PingFang SC", system-ui, sans-serif;
     color: #4a3570; background: #efe9f7; border: 1px solid #d4c6ea; border-radius: 3px; padding: 0 4px; flex: none;
   }
-  .pkg-title {
-    font-family: ui-monospace, "SF Mono", Menlo, monospace;
-    font-size: 15px; color: var(--muted); word-break: break-all; line-height: 1.6;
-  }
-  /* 名字写全以后长的会很多：标题太长在面板里折行，不撑出边界 */
-  .pkg-name { font-size: 18px; font-weight: 600; margin: 4px 0 2px; overflow-wrap: anywhere; }
   .role {
     display: inline-block; margin-top: 6px; padding: 3px 9px; border-radius: 3px;
     background: var(--changed); color: #9a5b17; border: 1px solid var(--changed-line);
@@ -139,23 +201,27 @@
     margin: 7px 0;
     background: #fdfdfc;
   }
-  .block h2 {
-    font-size: 13px; font-weight: 600; letter-spacing: .8px; text-transform: uppercase;
-    color: var(--muted); margin: 0 0 2px;
-  }
   .block.important { background: #f7fafd; border-color: #cfdcec; }
 
-  /* 右侧每一块都能折叠：点标题折/展，状态按块的种类记，换包不丢 */
-  .sec > h2 { cursor: pointer; user-select: none; }
-  .sec > h2:hover { color: var(--text); }
-  .sec > h2.caret::before { content: '▾ '; color: #9aa5b1; font-size: 11px; }
+  /* 右侧每一块都能折叠：点标题折/展，状态按块的种类记，换包不丢。
+     标题要大（16px），数量靠右用灰色小字，块左边的色条表示这块是什么内容 */
+  .sec { border-left: 3px solid transparent; padding-left: 10px; }
+  .sec > h2 {
+    cursor: pointer; user-select: none; display: flex; align-items: baseline; gap: 8px;
+    font-size: 16px; font-weight: 600; letter-spacing: 0; text-transform: none; color: var(--text);
+    margin: 14px 0 6px;
+  }
+  .sec > h2:hover { color: #2c5f94; }
+  .sec-title { min-width: 0; }
+  .sec-count { margin-left: auto; flex: none; font: 400 13px/1.5 ui-monospace, "SF Mono", Menlo, monospace; color: var(--muted); }
+  .sec > h2.caret::before { content: '▾ '; color: #9aa5b1; font-size: 13px; }
   .sec.folded > h2.caret::before { content: '▸ '; }
   .sec.folded > .sec-body { display: none; }
-  .sec.plain > h2 { margin: 14px 0 6px; }
-  h2 {
-    font-size: 13px; font-weight: 600; letter-spacing: .8px; text-transform: uppercase;
-    color: var(--muted); margin: 14px 0 6px;
-  }
+  /* 色条的颜色：包蓝、模块紫、符号灰、文件橙 */
+  .sec.pkg { border-left-color: #2c5f94; }
+  .sec.grp { border-left-color: #7a5fb5; }
+  .sec.sym { border-left-color: #b8b8b3; }
+  .sec.file { border-left-color: #d9a25a; }
   .row { display: flex; align-items: baseline; gap: 8px; padding: 0; font-size: 14px; line-height: 1.4; }
   /* 名字太长不能撑破面板，要能折行；min-width:0 是让 flex 子项允许收缩 */
   .row .name { min-width: 0; flex: 1 1 auto; }
@@ -164,26 +230,29 @@
   .row .mark.del { color: #b03a2e; }
   .row .mark.mod { color: #9a5b17; }
   /* 种类标签：包蓝、模块紫、符号灰、文件橙。块标题最前面那一个用的是同一套 */
-  .row .kind, .ttype {
+  .row .kind {
     display: inline-block; flex: none; min-width: 34px; text-align: center; box-sizing: border-box;
     padding: 0 5px; border-radius: 3px; letter-spacing: .5px;
     font: 600 11.5px/1.7 -apple-system, "PingFang SC", system-ui, sans-serif;
   }
-  .ttype { min-width: 0; margin-right: 6px; vertical-align: 1px; }
-  .row .kind.pkg, .ttype.pkg { color: #1c4f86; background: #e3ecf7; border: 1px solid #b9cfe6; }
-  .row .kind.grp, .ttype.grp { color: #4a3570; background: #efe9f7; border: 1px solid #d4c6ea; }
-  .row .kind.sym, .ttype.sym { color: #5a5a55; background: #f1f1ee; border: 1px solid #dcdcda; }
-  .row .kind.file, .ttype.file { color: #9a5b17; background: var(--changed); border: 1px solid var(--changed-line); }
-  /* 右栏包行的下钻箭头：平时不抢眼，鼠标放在这一行上或者这一行被选中时强化 */
+  .row .kind.pkg { color: #1c4f86; background: #e3ecf7; border: 1px solid #b9cfe6; }
+  .row .kind.grp { color: #4a3570; background: #efe9f7; border: 1px solid #d4c6ea; }
+  .row .kind.sym { color: #5a5a55; background: #f1f1ee; border: 1px solid #dcdcda; }
+  .row .kind.file { color: #9a5b17; background: var(--changed); border: 1px solid var(--changed-line); }
+  /* 右栏包行的下钻箭头：平时就是一个看得见的小按钮。名字折成几行时它竖向居中，不贴在第一行的角上 */
   .row .go {
-    flex: none; margin-left: 2px; padding: 0 5px; border-radius: 3px; cursor: pointer;
-    color: #b9c6d6; font: 600 13px/1.5 ui-monospace, monospace;
+    flex: none; align-self: center; margin-left: 2px; padding: 0 5px; border-radius: 3px; cursor: pointer;
+    color: #2c5f94; background: #eef4fb; border: 1px solid #c3d6ea;
+    font: 600 13px/1.4 ui-monospace, monospace;
   }
-  .row:hover .go, .row.hover .go, .row.sel .go { color: #1c4f86; background: #dbe7f5; }
+  .row:hover .go, .row.hover .go, .row.sel .go { color: #1c4f86; background: #dbe7f5; border-color: #9dc0e8; }
   .row.sel { background: #eef4fb; border-radius: 3px; }
+  /* 右栏里被图上选中的模块行，和包行的选中一个样子 */
+  .grp-link.sel { background: #eef4fb; border-radius: 3px; }
+  /* 路径优先在 / 后面断开（名字里带了 <wbr>），一段还是放不下才硬断，不再把一个词劈成两半 */
   .row .name {
     font-family: ui-monospace, "SF Mono", Menlo, monospace;
-    font-size: 14px; word-break: break-all;
+    font-size: 14px; word-break: normal; overflow-wrap: anywhere;
   }
   /* .note 同时用于「模块说明」和「行内计数」。
      模块说明那个有 margin-top: 8px，行内计数不该继承，
@@ -214,18 +283,18 @@
   }
   .band-edit-svg { cursor: pointer; }
   .band-edit-svg:hover { fill: #2c5f94; text-decoration: underline; }
-  .pkg-name.editable {
+  .phead-name.editable {
     border-bottom: 1px dashed #c9d6e4;
     cursor: text;
     padding-bottom: 1px;
   }
-  .pkg-name.editable:hover { border-bottom-color: #2c5f94; }
-  .pkg-name.editable:focus {
+  .phead-name.editable:hover { border-bottom-color: #2c5f94; }
+  .phead-name.editable:focus {
     outline: none;
     border-bottom: 1px solid #2c5f94;
     background: #f4f8fc;
   }
-  .grp-svg rect { fill: #f4f6f9; stroke: #d8dde5; stroke-width: 1; }
+  .grp-svg rect { fill: #f4f6f9; stroke: #b7c2cf; stroke-width: 1; }
   .grp-svg.changed rect { fill: var(--changed); stroke: var(--changed-line); stroke-width: 1.4; }
   .grp-svg:hover rect { stroke: #4a7fb5; stroke-width: 1.8; }
   .grp-svg.dim { opacity: .16; }
@@ -235,7 +304,9 @@
   }
   .grp-sub-svg { font-size: 10px; fill: var(--muted); pointer-events: none; }
   .grp-svg.changed .grp-sub-svg { fill: #9a5b17; }
-  .dep-svg { fill: none; stroke: #b9c6d6; stroke-width: 1.2; opacity: .85; }
+  /* 边默认是很淡的灰蓝，和模块框的边差不多淡，模块框靠底色和名字站出来；三档：默认、选中（hot）、变暗（dim） */
+  .dep-svg { fill: none; stroke: #d2dde6; stroke-width: 1.2; opacity: .7; }
+  .dep-svg.hot { stroke: #4a7fb5; opacity: 1; }
   .dep-svg.bad { stroke: var(--cycle); stroke-dasharray: 4 3; }
   .dep-svg.mutual { stroke: #c0392b; stroke-width: 2; stroke-dasharray: 6 3; }
   .dep-svg.dim { opacity: .1; }
@@ -260,36 +331,22 @@
   }
   .more:hover { text-decoration: underline; }
   /* 包列表要点击，热区给大一点：上下各多 3px，整行都好点 */
-  .pkg-link, .grp-link, .pkg-pick {
+  .grp-link, .pkg-pick {
     cursor: pointer; border-radius: 3px;
     padding: 4px 5px; margin: 0 -5px;
     transition: background .1s;
   }
   .block.important .row { line-height: 1.6; }
-  .pkg-link:hover, .grp-link:hover, .pkg-pick:hover { background: #e6effa; }
-  .pkg-link:hover .name, .grp-link:hover .name, .pkg-pick:hover .name { color: #2c5f94; }
-  .pkg-link .name::after, .grp-link .name::after {
-    content: ' ↗'; color: #b9c6d6; font-size: 10px;
-  }
+  .grp-link:hover, .pkg-pick:hover { background: #e6effa; }
+  .grp-link:hover .name, .pkg-pick:hover .name { color: #2c5f94; }
+  /* 右栏里和当前模块没有依赖的包：整行更淡，和图上「无关包」一个意思 */
+  .row.far .name, .row.far .kind { opacity: .55; }
+  .row-gap { font-size: 12.5px; color: var(--muted); margin: 6px 0 2px; }
   .dir-head {
     font-size: 13px; color: var(--muted); margin: 8px 0 2px;
     font-family: ui-monospace, "SF Mono", Menlo, monospace;
   }
-  /* 包页右栏最上面的「同组的包」：固定在顶上不滚走，详情在它下面滚；列表太长时列表自己滚。
-     负的 top 和外边距是为了盖住面板自带的内边距，不然滚动时内容会从上面那条缝里露出来。 */
-  .sec.pkg-nav {
-    /* 它上面还有开头的标签，所以不用负外边距顶到面板最上面；滚动时贴着面板顶边停住 */
-    position: sticky; top: 0; z-index: 3;
-    margin: 0 -20px 6px; padding: 10px 20px 8px;
-    background: var(--panel); border-bottom: 1px solid var(--line);
-  }
-  .sec.pkg-nav > h2 { margin: 0 0 4px; }
-  .sec.pkg-nav .sec-body { max-height: 38vh; overflow-y: auto; overflow-x: hidden; padding: 0 5px; margin: 0 -5px; }
-  /* 行靠负外边距把热区加宽到面板边；列表体用同样的内边距接住，行就不会撑出横向滚动 */
-  .sec.pkg-nav.folded { margin-bottom: 0; padding-bottom: 6px; }
-  .pkg-row { padding: 4px 5px; margin: 0 -5px; border-radius: 3px; }
   /* 当前包不是链接：底色、左侧竖条、加粗，再把「包」那一格写成「当前」，不只靠颜色 */
-  .pkg-row.cur { background: #eef4fb; box-shadow: inset 3px 0 0 #2c5f94; font-weight: 600; }
   .note.file { font-family: ui-monospace, monospace; font-size: 11px; }
   .note.warn { color: #c0392b; font-weight: 600; }
 
@@ -312,17 +369,11 @@
   .methods .chip { background: #f4f6f9; color: #4a5568; font-size: 13px; }
   .type-row .sub-head { margin: 0; }
 
-  /* 模块视图：中间是当前模块的包，两侧是上游、下游的模块框 */
-  .focus-mid-svg { cursor: pointer; }
-  .focus-mid-svg > rect:first-child { fill: #f4f6f9; stroke: #d8dde5; stroke-width: 1; }
-  .focus-mid-svg:hover > rect:first-child { stroke: #4a7fb5; stroke-width: 1.6; }
-  .focus-mid-svg.sel > rect:first-child { fill: #e3ecf7; stroke: #2c5f94; stroke-width: 2; }
-  .focus-mid-name-svg {
-    font-size: 12.5px; font-weight: 600; fill: var(--text);
-    font-family: ui-monospace, "SF Mono", Menlo, monospace; pointer-events: none;
-  }
-  .focus-mid-name-svg.changed { fill: #8a4d10; }
-  .focus-mid-name-svg.new { fill: #2c5f94; }
+  /* 模块视图：三列都是模块框。中间这个是当前模块，标题底色偏蓝，和两侧区分 */
+  .focus-group-svg.mid > rect:first-child { stroke: #b9cfe6; }
+  .focus-group-svg.mid .focus-ghead-svg { fill: #dce8f6; }
+  .focus-group-svg.mid.sel > rect:first-child { stroke: #2c5f94; stroke-width: 2; }
+  .focus-group-svg.mid.sel .focus-ghead-svg { fill: #cfdff2; }
   /* 顶部一句状态 */
   .focus-status-svg { font-size: 13px; fill: #4a5568; font-family: -apple-system, "PingFang SC", system-ui, sans-serif; }
   .focus-group-svg > rect:first-child { fill: #fbfcfd; stroke: #dbe2ea; pointer-events: none; }
@@ -361,8 +412,6 @@
   .focus-more-svg { font-size: 12.5px; fill: #2c5f94; cursor: pointer; pointer-events: all; font-family: ui-monospace, monospace; }
   .focus-more-svg:hover { text-decoration: underline; }
   /* 图和右栏互相指认：鼠标放在一边，另一边对应的包跟着亮。放在暗的、无关的包上也恢复亮度 */
-  .focus-mid-svg.hover { opacity: 1; }
-  .focus-mid-svg.hover > rect:first-child { stroke: #2c5f94; stroke-width: 2; }
   .focus-group-svg:has(g.hover) { opacity: 1; }
   .focus-group-svg g.hover { opacity: 1; }
   .focus-group-svg g.hover .focus-item-svg { fill: #1c4f86; font-weight: 600; }
@@ -374,14 +423,21 @@
   /* 整个模块框是一块点击区，垫在文字下面 */
   .focus-boxhit-svg { fill: transparent; pointer-events: all; cursor: pointer; }
   /* 没被选中的包、模块框变暗；悬停时恢复一些，看清楚了再点。三列始终全量，不隐藏 */
-  .focus-mid-svg.off, .focus-group-svg.off { opacity: .32; }
-  .focus-mid-svg.off:hover, .focus-group-svg.off:hover { opacity: .85; }
+  .focus-group-svg.off { opacity: .32; }
+  .focus-group-svg.off:hover { opacity: .85; }
+  /* 中间这一列：选中的是别的模块时，和它没关系的包单独变暗 */
+  .focus-group-svg g.off { opacity: .32; }
+  .focus-group-svg g.off:hover { opacity: .85; }
   .focus-group-svg.sel .focus-ghead-svg { fill: #d5e3f3; }
   /* 模块视图里的线：没选中的很淡，选中的描蓝加粗 */
   .dep-svg.off { opacity: .07; pointer-events: none; }
   .dep-svg.on { stroke: #4a7fb5; stroke-width: 1.8; opacity: 1; }
   /* 悬停在亮着的线上：加粗描深，和其它亮着的线区分 */
   .dep-svg.on.hover { stroke: #2c5f94; stroke-width: 3.4; }
+  /* 模块之间的汇总线：选中的是整个模块时用它代替包级别的线，粗细按条数（宽度写在每条线上） */
+  .dep-svg.modlink { stroke: #4a7fb5; opacity: .8; }
+  .dep-svg.modlink.hover { stroke: #2c5f94; }
+  .focus-group-svg.hover .focus-ghead-svg { fill: #d5e3f3; }
   .badge.new { color: #2c5f94; background: #eef4fb; border-color: #c3d6ea; }
 
   /* 文件窗口：打开时地图让位，左边看文件，右边详情列表当目录；关掉地图原样回来 */
@@ -461,8 +517,10 @@
 <header>
   <div class="head-row">
     <h1 id="title"></h1>
-    <a id="homeLink" class="home-link" title="回到首页，换一个仓库">换仓库</a>
-    <select id="repoSel" class="hdr-sel" title="最近打开的仓库"></select>
+    <button id="homeLink" class="hdr-btn" type="button" title="回到首页，换一个仓库">换仓库</button>
+    <select id="repoSel" class="hdr-sel" title="最近打开的仓库，选一个就切过去"></select>
+    <span id="branchTag" class="hdr-branch" title="当前检出的分支" hidden></span>
+    <span class="hdr-label">对比</span>
     <span class="cmp">从</span>
     <select id="baseSel" class="hdr-sel" title="基线：改动之前的版本"></select>
     <span class="cmp">到</span>
@@ -471,12 +529,17 @@
     <span id="cacheInfo" class="cache"></span>
   </div>
   <div class="summary-row">
+    <nav id="crumb" class="crumb" aria-label="面包屑"></nav>
     <div class="summary" id="summary"></div>
-    <div id="legend">
-      <span><i></i>包</span>
-      <span><i class="changed"></i>有变更</span>
-      <span title="这次新建的包，或者这次开始引用的外部依赖"><i class="new"></i>新增</span>
-      <span>箭头 = 依赖方向</span>
+    <div id="help">
+      <div id="legend">
+        <span><i></i>包</span>
+        <span><i class="changed"></i>有变更</span>
+        <span title="这次新建的包，或者这次开始引用的外部依赖"><i class="new"></i>新增</span>
+        <span>箭头 = 依赖方向</span>
+        <span id="legendThick" hidden>线越粗 = 涉及的包越多</span>
+      </div>
+      <div id="hint"></div>
     </div>
   </div>
 </header>
@@ -500,7 +563,6 @@
   </section>
   <div id="stage">
     <svg id="svg"></svg>
-    <div id="hint">滚轮缩放 · 拖拽平移 · 点击模块下钻 · 右侧点文件或符号在左栏看代码</div>
   </div>
   <div id="panelResize" title="拖动调整宽度"></div>
   <aside id="panel">
@@ -608,7 +670,15 @@ let selectedPkg = null;     // 模块视图选中的包
 let expandedDeps = new Set(); // 已展开的依赖列表
 let focusGroup = null;         // 模块视图里选中的上下游模块框，形如 'up:<模块路径>'；它和 selectedPkg 必有一个有值
 let expandedBoxes = new Set(); // 模块视图里被点开「无关包」的模块框；换一个模块就收回去
+let lastGrpClick = { path: '', at: 0 };   // 架构图上上一次点模块的时间和位置，用来给双击让路
 let focusLayout = null;        // 模块视图最近一次画出来的中间那列的位置，进入时用来把选中的包居中
+let focusMid = null;           // 中间那个模块框的位置，进入时没有选中的包，就把它的中心放到屏幕中间
+// 查看态：右栏此刻显示的是哪个包、哪个模块框的详情。它和选中态（selectedPkg / focusGroup，图上亮着的那个）是两回事：
+// 在图上点，两个一起换；在右栏点，只换选中态，右栏不动
+const viewed = { pkg: null, box: null };
+// 来路：这个模块视图是从哪些模块一路点进来的（每个模块是浏览器历史里的一条）。刷新页面不丢，历史里记着
+let trail = (history.state && history.state.trail) || [];
+let restoring = false;         // 正在按浏览器的前进/后退恢复页面：这时不能再往历史里压
 let panelGroup = null;         // 右栏此刻展示的是哪个模块的详情
 
 // ---------- 画布 ----------
@@ -616,11 +686,14 @@ const svg = document.getElementById('svg');
 const NS = 'http://www.w3.org/2000/svg';
 svg.innerHTML = `
   <defs>
-    <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-      <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--edge)"></path>
+    <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#d2dde6"></path>
     </marker>
-    <marker id="ar-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-      <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--cycle)"></path>
+    <marker id="ar-on" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#4a7fb5"></path>
+    </marker>
+    <marker id="ar-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#c0392b"></path>
     </marker>
   </defs>
   <g id="world">
@@ -640,34 +713,59 @@ function curve(x1, y1, x2, y2) {
 // 右侧的每一块都能折叠。状态按「块的种类」记而不是按包记：
 // 在一个包上把「依赖」折起来，换到别的包多半也不想看。
 const folded = new Set();
-// 右栏里只有四种内容，各有一种标签：看标签就知道这一行、这一块是什么。
-// 包是蓝色，模块是紫色，符号是灰色，文件是橙色。字和颜色都不同，不只靠颜色区分。
-const TYPE_TAG = {
-  pkg: '<span class="ttype pkg">包</span>',
-  grp: '<span class="ttype grp">模块</span>',
-  sym: '<span class="ttype sym">符号</span>',
-  file: '<span class="ttype file">文件</span>',
-};
 // 图上的节点种类写成英文，给人看的换成中文
 const KIND_CN = { file: '文件', package: '包', type: '类型', func: '函数', method: '方法', import: '导入', contains: '包含', calls: '调用', references: '引用' };
-// 行尾的下钻箭头：点了进到这个包所在的模块。这个包就在当前模块里时不给，点了也哪儿都去不了
-const goTag = x => (moduleOfPkg.get(x) && moduleOfPkg.get(x) !== currentGroup)
+// 行尾的下钻箭头：点了进到这个包所在的模块并选中它。模块视图里它就在当前模块的框里时不给，点了也哪儿都去不了；
+// 架构图上没有包，每一行都给（右栏点包行在架构页没有反应，只能靠箭头进去）
+const goTag = x => (moduleOfPkg.get(x) && (mode !== 'focus' || moduleOfPkg.get(x) !== currentGroup))
   ? `<span class="go" title="进到它所在的模块">↗</span>` : '';
 
-// sec 的 type 是这块内容的种类（pkg / grp / sym / file），标签写在标题最前面
-function sec(id, title, inner, cls, type) {
-  const off = folded.has(id) ? ' folded' : '';
-  return '<div class="sec ' + (cls || '') + off + '" data-sec="' + esc(id) + '"><h2 class="caret">' +
-    (type ? TYPE_TAG[type] : '') + esc(title) + '</h2><div class="sec-body">' + inner + '</div></div>';
+// 右栏的头部：类型、名字、路径、计数。名字是第一个大元素；左边一条色条表示类型，
+// 和图里的框呼应（包蓝、模块紫、外部依赖灰）。
+// 「查看」标记：一个右边带竖条的方框（侧栏的样子）。图上带它的元素就是右栏正在显示的详情，右栏头部有同一个标记，
+// 两边一对就知道图上哪个是右栏绑定的那个。选中是另一回事（蓝底加粗），两者可以不是同一个元素
+const VIEW_MARK = '<rect width="15" height="12" rx="2"></rect><rect class="strip" x="10" y="2.5" width="3" height="7" rx="0.8"></rect>';
+const VIEW_MARK_TIP = '右栏正在显示它的详情（图上带同样标记的元素）';
+function viewMark(x, y) {
+  const g = document.createElementNS(NS, 'g');
+  g.setAttribute('class', 'view-mark');
+  g.setAttribute('transform', `translate(${x},${y})`);
+  g.setAttribute('pointer-events', 'none');
+  g.innerHTML = VIEW_MARK;
+  const tip = document.createElementNS(NS, 'title');
+  tip.textContent = VIEW_MARK_TIP;
+  g.appendChild(tip);
+  return g;
 }
-// blk 把一组内容包成带边框的块，标题在块内。id 不给就用标题开头那一截，折起来的状态按它记。
-function blk(title, inner, important, type, id) {
-  return sec(id || 'blk:' + title.replace(/\s*·.*$/, ''), title, inner, 'block' + (important ? ' important' : ''), type);
+const viewMarkHTML = `<svg class="view-mark" viewBox="0 0 15 12" width="15" height="12" aria-hidden="true" title="${VIEW_MARK_TIP}">${VIEW_MARK}</svg>`;
+
+function panelHead(type, nameHTML, path, counts) {
+  const word = type === 'grp' ? '模块' : type === 'pkg' ? '包' : '外部依赖';
+  return `<div class="phead ${type}"><div class="phead-type" title="${VIEW_MARK_TIP}">${viewMarkHTML}<span>${word}</span></div>` +
+    `<div class="phead-name">${nameHTML}</div><div class="phead-path">${esc(path)}</div>` +
+    `<div class="counts">${counts}</div></div>`;
+}
+
+// sec 的 type 是这块内容的种类（pkg / grp / sym / file），决定块左边色条的颜色。
+// 标题里的字要大，数量靠右用灰色小字。
+function sec(id, title, count, inner, cls, type) {
+  const off = folded.has(id) ? ' folded' : '';
+  return '<div class="sec ' + (cls || '') + (type ? ' ' + type : '') + off + '" data-sec="' + esc(id) + '">' +
+    '<h2 class="caret"><span class="sec-title">' + esc(title) + '</span>' +
+    (count ? '<span class="sec-count">' + esc(count) + '</span>' : '') +
+    '</h2><div class="sec-body">' + inner + '</div></div>';
+}
+// blk 把一组内容包成带边框的块，标题在块内。id 不给就用标题，折起来的状态按它记。
+function blk(title, count, inner, important, type, id) {
+  return sec(id || 'blk:' + title, title, count, inner, 'block' + (important ? ' important' : ''), type);
 }
 
 function esc(s) {
   return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 }
+// 包的全路径放进右栏：每个 / 后面放一个可断点，名字太长时优先在路径分隔处折行，
+// 一段还是放不下才由样式（overflow-wrap: anywhere）硬断
+const escPath = s => esc(s).replace(/\//g, '/<wbr>');
 function clearCanvas() { gLinks.innerHTML = ''; gBoxes.innerHTML = ''; }
 
 // ---------- 架构视图 ----------
@@ -721,7 +819,8 @@ function renderArch() {
     const p = document.createElementNS(NS, 'path');
     p.setAttribute('d', curve(a.x + BOX_W / 2, a.y + BOX_H, b.x + BOX_W / 2, b.y));
     p.setAttribute('class', 'dep-svg' + (e.mutual ? ' mutual' : (e.violation ? ' bad' : '')));
-    p.setAttribute('stroke-width', Math.min(6, 1 + Math.log2(e.count + 1) * 1.1));
+    // 粗细要写进行内样式：样式表里 .dep-svg 定了粗细，写在属性上会被样式表盖掉
+    p.style.strokeWidth = Math.min(6, 1 + Math.log2(e.count + 1) * 1.1);
     p.setAttribute('marker-end', (e.mutual || e.violation) ? 'url(#ar-bad)' : 'url(#ar)');
     if (e.mutual) p.setAttribute('marker-start', 'url(#ar-bad)');
     p.dataset.from = e.from;
@@ -730,6 +829,9 @@ function renderArch() {
   });
 
   // 组
+  // 右栏正在显示哪个模块的详情，那个框的右上角带「查看」标记（骑在框的边上）。标记画在所有框之后，
+  // 框因为没被选中变暗时它不跟着暗
+  const viewedG = A.groups.find(g => g === panelGroup);
   A.groups.forEach(g => {
     const el = document.createElementNS(NS, 'g');
     el.setAttribute('class', 'grp-svg' + (g.changed ? ' changed' : ''));
@@ -789,9 +891,9 @@ function renderArch() {
     arrow.setAttribute('class', 'grp-arrow-svg');
     arrow.textContent = '▸';
     el.appendChild(arrow);
-
     gBoxes.appendChild(el);
   });
+  if (viewedG) gBoxes.appendChild(viewMark(viewedG.x + BOX_W - 24, viewedG.y - 7));
 
   applyFocusArch();
 }
@@ -810,7 +912,12 @@ function applyFocusArch() {
     el.classList.toggle('sel', el.dataset.path === selectedGroup);
   });
   gLinks.querySelectorAll('.dep-svg').forEach(el => {
-    el.classList.toggle('dim', selectedGroup && el.dataset.from !== selectedGroup && el.dataset.to !== selectedGroup);
+    const bad = el.classList.contains('bad') || el.classList.contains('mutual');
+    // 选中一个模块：和它直接相连的边变蓝，箭头也换成蓝的；其余的变淡
+    const hot = !!selectedGroup && (el.dataset.from === selectedGroup || el.dataset.to === selectedGroup);
+    el.classList.toggle('hot', hot);
+    el.classList.toggle('dim', !!selectedGroup && !hot);
+    el.setAttribute('marker-end', bad ? 'url(#ar-bad)' : hot ? 'url(#ar-on)' : 'url(#ar)');
   });
 }
 
@@ -820,7 +927,108 @@ function applyFocusArch() {
 function render() {
   if (mode === 'arch') renderArch();
   else renderFocus();
+  // 「线越粗」只在没有汇总线的架构页上说不通，只在模块视图里显示
+  document.getElementById('legendThick').hidden = mode !== 'focus';
+  // 操作说明跟页面走：两个页面能点的东西不一样（架构图双击进模块视图；模块视图双击上下游的框进它的视图，箭头跳走）
+  document.getElementById('hint').textContent = (mode === 'focus'
+    ? '操作：单击选中 · 双击上下游的框进它的视图 · ↗ 跳到对应模块'
+    : '操作：单击选中模块 · 双击进它的视图 · 点空白取消选中') + ' · 滚轮缩放 · 拖拽平移 · 右侧点文件或符号看代码';
+  // 先同步历史再画面包屑：来路是同步历史时才算出来的
+  if (!restoring) syncHistory();
+  renderCrumb();
+  renderSummary();
+  syncGroupTools();
 }
+
+// ---------- 地址和历史 ----------
+// 地址始终是页面当前的状态：在哪个模块视图（m）、右栏正在显示哪个包（p）或哪个模块框（b）、架构页看的是哪个模块（g）。
+// 历史只在「进/换模块视图」时压一条；同一个模块里点来点去只原地改地址（replaceState），历史不多，
+// 但每一条历史记的是那一屏最后的状态，后退回去就是离开时的样子，地址随时可以复制。
+function locationKey() { return mode === 'focus' && currentGroup ? 'focus:' + currentGroup.path : 'arch'; }
+function stateURL() {
+  const q = new URLSearchParams(location.search);
+  ['m', 'p', 'b', 'g'].forEach(k => q.delete(k));
+  if (mode === 'focus' && currentGroup) {
+    q.set('m', currentGroup.path);
+    if (viewed.pkg) q.set('p', viewed.pkg);
+    else if (viewed.box && viewed.box !== 'mid') q.set('b', viewed.box);
+  } else if (mode === 'arch' && panelGroup) q.set('g', panelGroup.path);
+  return location.pathname + '?' + q.toString() + location.hash;
+}
+function syncHistory() {
+  const url = stateURL(), st = history.state, key = locationKey();
+  if (!st || !st.fathom) {
+    // 这个页面第一次打开（或者是从别的页面跳过来的）：当前这条历史就是起点
+    trail = mode === 'focus' && currentGroup ? [currentGroup.path] : [];
+    history.replaceState({ fathom: true, idx: 0, baseArch: mode === 'arch', trail, key }, '', url);
+    return;
+  }
+  if (st.key !== key) {
+    // 换了一屏（进了模块视图、换了个模块、或者回到架构图）：压一条历史，来路上多一个模块
+    trail = mode === 'focus' && currentGroup ? st.trail.concat([currentGroup.path]) : [];
+    history.pushState({ fathom: true, idx: st.idx + 1, baseArch: st.baseArch, trail, key }, '', url);
+    return;
+  }
+  history.replaceState(Object.assign({}, st, { key }), '', url);
+}
+// 回架构图：来路上的每一步都是历史里的一条，能退就真的退回去（前进键还能回来）；
+// 这个页面是直接打开某个模块的地址进来的，前面没有架构图那一条，才新压一条
+function backToArch() {
+  const st = history.state;
+  if (st && st.fathom && st.idx > 0 && st.baseArch) { history.go(-st.idx); return; }
+  mode = 'arch';
+  selectedGroup = null;
+  showEmpty('点击一个模块看详情');
+  render();
+  fit();
+}
+// 按地址里的参数把页面落到对应的状态。第一次打开和浏览器的前进/后退都走这里
+function openFromURL() {
+  const q = new URLSearchParams(location.search);
+  const grp = q.get('m') && A.groups.find(x => x.path === q.get('m'));
+  if (grp) {
+    currentGroup = grp;
+    selectedGroup = grp.path;
+    expandedBoxes = new Set();
+    mode = 'focus';
+    selectedPkg = null;
+    focusGroup = 'mid';
+    viewed.pkg = null;
+    viewed.box = 'mid';
+    const p = q.get('p');
+    if (p && moduleOfPkg.has(p)) { selectedPkg = p; focusGroup = null; viewed.pkg = p; viewed.box = null; }
+    else if (q.get('b')) { focusGroup = q.get('b'); viewed.box = q.get('b'); }
+    render();
+    fitFocus();
+    showViewed();
+    return;
+  }
+  mode = 'arch';
+  selectedPkg = null;
+  focusGroup = null;
+  const g = q.get('g') && A.groups.find(x => x.path === q.get('g'));
+  if (g) { selectedGroup = g.path; showGroup(g); } else { selectedGroup = null; showEmpty('点击一个模块看详情'); }
+  render();
+  fit();
+}
+// 右栏显示查看态（右栏此刻该显示的那个包或模块）
+function showViewed() {
+  if (viewed.pkg) showPkg(viewed.pkg);
+  else if (focusGroup && focusGroup !== 'mid') {
+    const { side, key } = parseBoxId(focusGroup);
+    const g = key === OUTSIDE ? null : A.groups.find(x => x.path === key);
+    if (g) showGroup(g, false); else showOutside(side);
+  } else showGroup(currentGroup, false);
+}
+window.addEventListener('popstate', ev => {
+  restoring = true;
+  try {
+    trail = (ev.state && ev.state.trail) || [];
+    openFromURL();
+  } finally {
+    restoring = false;
+  }
+});
 
 // ---------- 模块视图 ----------
 // 一个模块一屏：中间是这个模块的全部包，两侧是上游、下游的模块框（框里列的是包），线是包级别的依赖。
@@ -938,22 +1146,23 @@ function renderFocus() {
     b.open = expandedBoxes.has(b.id);
   });
 
-  // 宽度跟着名字走：名字写全，超过上限的折行
-  // 框的宽度也要放得下模块的名字（标题右边还留着一个数字）
+  // 宽度跟着名字走：名字写全，超过上限的折行。两侧每行的右边还有下钻的箭头，多留 16
+  // 右侧多留的 18 是「查看」标记的位置（标题里数字的左边、每一行箭头的左边）
+  const headW = g => measureText(labelOf(g, g ? g.path : ''), { bold: true, size: 13.5 }) + 62;
   const widest = Math.max(0,
-    ...boxes.flatMap(b => b.list.map(p => nameWidth(p, pkgChanged(p)) + 16)),     // 每行右边还有一个下钻的箭头
-    ...boxes.map(b => measureText(labelOf(b.g, b.key), { bold: true, size: 13.5 }) + 44));
-  const boxW = Math.max(210, Math.min(NAME_MAX + 28, Math.ceil(widest) + 28));
-  const midW = Math.max(180, Math.min(NAME_MAX + 28, Math.ceil(Math.max(0, ...mids.map(m => nameWidth(m, true)))) + 28));
+    ...boxes.flatMap(b => b.list.map(p => nameWidth(p, pkgChanged(p)) + 34)),
+    ...boxes.map(b => headW(b.g)));
+  const boxW = Math.max(210, Math.min(NAME_MAX + 46, Math.ceil(widest) + 28));
+  const midW = Math.max(180, Math.min(NAME_MAX + 46, Math.ceil(Math.max(0, ...mids.map(m => nameWidth(m, true) + 18), headW(mod))) + 28));
   const rowsOf = (list, width, bold, go) => list.map(pkg => {
-    const lines = wrapLabel(rel(pkg), pkg, width - 20 - (pkgNew(pkg) ? 40 : 0) - (go ? 16 : 0), bold ? { bold: true } : undefined);
+    const lines = wrapLabel(rel(pkg), pkg, width - 20 - (pkgNew(pkg) ? 40 : 0) - (go ? 16 : 0) - 18, bold ? { bold: true } : undefined);
     return { pkg, lines, h: 15 * lines.length + 3 };
   });
   boxes.forEach(b => { b.rows = rowsOf(b.list, boxW, false, true); b.farRows = rowsOf(b.far, boxW, false, true); });
-  const midRows = rowsOf(mids, midW, true);
+  const midRows = rowsOf(mids, midW, true, false);
 
-  // 竖向排：两侧的框从上往下摞，中间的包也从上往下排。位置只和模块有关，和选中无关，点选时画面不跳。
-  const TOP = PAD + 84;      // 上面留给面包屑、状态行和三列的标题
+  // 竖向排。位置只和模块有关，和选中无关，点选时画面不跳。
+  const TOP = PAD + 64;      // 上面留给状态行和三列的标题（面包屑在页头，不占图的地方）
   const placeBoxes = list => {
     let y = TOP;
     list.forEach(b => {
@@ -973,11 +1182,16 @@ function renderFocus() {
     return y;
   };
   const leftBottom = placeBoxes(left), rightBottom = placeBoxes(right);
-  let my = TOP;
-  midRows.forEach(r => { r.y = my; r.h = 15 * r.lines.length + 11; my += r.h + 6; });
-  // 三列上下居中，不从顶上对齐：两侧的框一多就全挤在上面，线也跟着挤成一团；
-  // 居中以后中间的包落在屏幕中间，线往上、往下散开
-  const tallest = Math.max(leftBottom, rightBottom, my);
+  // 中间这一列也是一个模块框，和两侧一个样子：标题是当前模块，下面是它的全部包
+  const mid = { id: 'mid', side: 'mid', key: mod.path, g: mod, list: mids, rows: midRows, farRows: [], open: false };
+  focusMid = mid;
+  mid.y = TOP;
+  let ry = TOP + 26;
+  midRows.forEach(r => { r.y = ry; ry += r.h; });
+  mid.h = ry - TOP + 8;
+  const midBottom = ry + 8;
+  // 三列上下居中，不从顶上对齐：两侧的框一多就全挤在上面，线也跟着挤成一团
+  const tallest = Math.max(leftBottom, rightBottom, midBottom);
   const centerCol = (list, bottom) => {
     const off = (tallest - bottom) / 2;
     list.forEach(b => {
@@ -989,7 +1203,9 @@ function renderFocus() {
   };
   centerCol(left, leftBottom);
   centerCol(right, rightBottom);
-  midRows.forEach(r => { r.y += (tallest - my) / 2; });
+  const midOff = (tallest - midBottom) / 2;
+  mid.y += midOff;
+  midRows.forEach(r => { r.y += midOff; });
   height = Math.max(320, tallest + PAD + 8);
   // 两侧留出画线的距离；总宽不到 760 时把间距撑开
   const GAP = Math.max(90, (760 - 2 * PAD - 2 * boxW - midW) / 2);
@@ -997,121 +1213,179 @@ function renderFocus() {
   width = rightX + boxW + PAD;
   focusLayout = midRows;
 
-  // 选中决定了什么亮、什么暗、哪些线亮
-  const selBox = focusGroup ? boxes.find(b => b.id === focusGroup) : null;
+  // 选中决定了什么亮、什么暗、哪些线亮。选中的是中间这个模块时，它对外的依赖全画出来。
+  const midSel = focusGroup === 'mid';
+  const selBox = focusGroup && !midSel ? boxes.find(b => b.id === focusGroup) : null;
   const near = new Set();       // 选中的是一个包时，和它直接相连的包
-  if (!selBox && selectedPkg) {
+  if (!selBox && !midSel && selectedPkg) {
     (pkgRev.get(selectedPkg) || []).forEach(x => near.add(x));
     (pkgDeps.get(selectedPkg) || []).forEach(x => near.add(x));
   }
-  const midOn = r => selBox ? selBox.midSet.has(r.pkg) : (r.pkg === selectedPkg || near.has(r.pkg));
-  const rowOn = r => selBox ? true : (r.pkg === selectedPkg || near.has(r.pkg));
-  const boxOn = b => selBox ? b.id === selBox.id : b.rows.some(rowOn);
-  const lineOn = l => selBox ? l.id === selBox.id : (l.mid === selectedPkg || l.pkg === selectedPkg);
+  const midOn = r => midSel ? true : selBox ? selBox.midSet.has(r.pkg) : (r.pkg === selectedPkg || near.has(r.pkg));
+  const rowOn = r => (midSel || selBox) ? true : (r.pkg === selectedPkg || near.has(r.pkg));
+  const boxOn = b => midSel ? true : selBox ? b.id === selBox.id : b.rows.some(rowOn);
+  const allPairs = [...upPairs, ...downPairs];
+  const lineOn = l => midSel ? true : selBox ? l.id === selBox.id : (l.mid === selectedPkg || l.pkg === selectedPkg);
+  // 选中的是整个模块时，包级别的线动辄上百条，全画出来会糊成一条实心的带子。
+  // 这时改画模块之间的汇总线：一个模块框一条，粗细按包级依赖的条数来，和架构图的箭头一个思路。
+  // 点了一个模块框或一个包以后，才换成包级别的线。
+  gLinks.classList.toggle('modlink-on', midSel);
 
-  // 面包屑：架构图 / 模块 / 选中的东西
-  drawCrumb();
-
-  // 顶部：一句状态，说清现在在看什么；三列各自的标题
+  // 顶部：一句状态，说清图上选中的是什么（右栏显示的是另一个状态，不在这里说）；三列各自的标题
   let status = '';
-  if (selBox) {
+  if (midSel) {
+    status = `选中：本模块 ${mids.length} 个包 · 上游 ${upPairs.length} 条，下游 ${downPairs.length} 条`;
+  } else if (selBox) {
     const n = (selBox.side === 'up' ? upPairs : downPairs).filter(l => l.id === selBox.id).length;
     status = selBox.side === 'up'
-      ? `正在看：「${labelOf(selBox.g, selBox.key)}」有 ${selBox.list.length} 个包依赖本模块的 ${selBox.midCount} 个包，共 ${n} 条`
-      : `正在看：本模块有 ${selBox.midCount} 个包依赖「${labelOf(selBox.g, selBox.key)}」的 ${selBox.list.length} 个包，共 ${n} 条`;
+      ? `选中：「${labelOf(selBox.g, selBox.key)}」有 ${selBox.list.length} 个包依赖本模块的 ${selBox.midCount} 个包，共 ${n} 条`
+      : `选中：本模块有 ${selBox.midCount} 个包依赖「${labelOf(selBox.g, selBox.key)}」的 ${selBox.list.length} 个包，共 ${n} 条`;
   } else if (selectedPkg) {
     const up = upPairs.filter(l => l.mid === selectedPkg || l.pkg === selectedPkg).length;
     const down = downPairs.filter(l => l.mid === selectedPkg || l.pkg === selectedPkg).length;
     status = (up + down === 0 && !inMod.has(selectedPkg))
-      ? `正在看：${rel(selectedPkg)} · 和当前模块没有依赖`
-      : `正在看：${rel(selectedPkg)} · 被依赖 ${up} 条，依赖 ${down} 条`;
+      ? `选中：${rel(selectedPkg)} · 和当前模块没有依赖`
+      : `选中：${rel(selectedPkg)} · 被依赖 ${up} 条，依赖 ${down} 条`;
   }
-  if (status) svgText(gBoxes, width / 2, PAD + 36, 'focus-status-svg', status, 'middle');
-  svgText(gBoxes, leftX, PAD + 58, 'focus-side-svg', SIDE_UP + (left.length ? '' : '（无）'));
-  svgText(gBoxes, midX, PAD + 58, 'focus-side-svg', `当前模块 · ${mids.length} 个包`);
-  svgText(gBoxes, rightX, PAD + 58, 'focus-side-svg', SIDE_DOWN + (right.length ? '' : '（无）'));
+  if (status) svgText(gBoxes, width / 2, PAD + 20, 'focus-status-svg', status, 'middle');
+  svgText(gBoxes, leftX, PAD + 42, 'focus-side-svg', SIDE_UP + (left.length ? '' : '（无）'));
+  svgText(gBoxes, midX, PAD + 42, 'focus-side-svg', `当前模块 · ${mids.length} 个包`);
+  svgText(gBoxes, rightX, PAD + 42, 'focus-side-svg', SIDE_DOWN + (right.length ? '' : '（无）'));
 
   // 线：暗的先画，亮的盖在上面
+  // 方向全页一个规则：线从「发起依赖的一方」画到「被依赖的一方」，被依赖的那端带箭头。
+  // 上游的线从上游框画到当前模块，下游的线从当前模块画到下游框，和架构图从上到下的方向一致。
+  // 两头都有接点（小圆点加一小截伸进框里的线），一眼看得出这条线连的是哪两个包；被依赖的那头在线和接点之间再落一个箭头。
+  // 所以线不画到框边上，停在接点前面 JOIN_GAP 处，箭头落下来，再是圆点和那一小截
+  const JOIN_GAP = 10;
   const midPos = new Map(midRows.map(r => [r.pkg, r]));
   const rowPos = new Map();
   boxes.forEach(b => b.rows.forEach(r => rowPos.set(b.id + '|' + r.pkg, { x: b.side === 'up' ? leftX + boxW : rightX, y: r.y + r.h / 2 })));
-  const allPairs = [...upPairs, ...downPairs];
+  // 模块视图是左右走向的，线两头都要水平进出框：离开出发的行时是水平的，落到目标的行上时也是水平的，
+  // 箭头才是指着框进去的。架构图那条 curve 两头是竖直的，用在这里箭头会顺着框的边竖着指
+  const hcurve = (x1, y1, x2, y2) => {
+    const mx = (x1 + x2) / 2;
+    return `M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}`;
+  };
   const drawLine = l => {
+    if (midSel) return;
     const m = midPos.get(l.mid), to = rowPos.get(l.id + '|' + l.pkg);
     if (!m || !to) return;
     const from = { x: l.side === 'up' ? midX : midX + midW, y: m.y + m.h / 2 };
     const p = document.createElementNS(NS, 'path');
-    p.setAttribute('d', l.side === 'up' ? curve(to.x, to.y, from.x, from.y) : curve(from.x, from.y, to.x, to.y));
+    p.setAttribute('d', l.side === 'up' ? hcurve(to.x, to.y, from.x - JOIN_GAP, from.y) : hcurve(from.x, from.y, to.x - JOIN_GAP, to.y));
     p.setAttribute('class', 'dep-svg ' + (lineOn(l) ? 'on' : 'off'));
-    if (l.side === 'down' && lineOn(l)) p.setAttribute('marker-end', 'url(#ar)');
-    p.dataset.from = l.mid;
-    p.dataset.to = l.pkg;
+    if (lineOn(l)) p.setAttribute('marker-end', 'url(#ar-on)');
+    // data-from 是发起依赖的包，data-to 是被依赖的包
+    p.dataset.from = l.side === 'up' ? l.pkg : l.mid;
+    p.dataset.to = l.side === 'up' ? l.mid : l.pkg;
     gLinks.appendChild(p);
   };
   allPairs.filter(l => !lineOn(l)).forEach(drawLine);
   allPairs.filter(lineOn).forEach(drawLine);
+  // 模块之间的汇总线：一个模块框一条。左边（上游）发起依赖，落到当前模块框上；右边由当前模块发起，落到下游框上。
+  // 落在当前模块框上的那头按对方框的上下位置摊开，不然十几条线全挤在标题的一个点上，糊成一团。
+  // 粗细跟着框标题右边那个数字走：对方模块里涉及的包越多越粗。悬停提示里再给条数。
+  // 汇总线的接点画在框上面（框画完再画），不然伸进框里的那一小截被框的底色盖住
+  const modJoins = [];
+  // 「查看」标记最后画在所有框的上面：它标的是右栏正在显示的那个，框或行因为没被选中变暗时它也不该跟着暗
+  const viewMarks = [];
+  if (midSel) {
+    const modLink = (b, x1, y1, x2, y2, from, to) => {
+      const pairs = allPairs.filter(l => l.id === b.id).length;
+      if (!pairs) return;
+      const path = document.createElementNS(NS, 'path');
+      path.setAttribute('d', hcurve(x1, y1, x2 - JOIN_GAP, y2));
+      path.setAttribute('class', 'dep-svg modlink');
+      path.style.strokeWidth = Math.min(5.2, 2 + Math.log2(b.list.length + 1) * 0.6).toFixed(1);
+      path.setAttribute('marker-end', 'url(#ar-on)');
+      path.dataset.from = from;
+      path.dataset.to = to;
+      const tip = document.createElementNS(NS, 'title');
+      tip.textContent = `${b.list.length} 个包，${pairs} 条依赖`;
+      path.appendChild(tip);
+      gLinks.appendChild(path);
+      // 两头的接点：发起的那头在 x1，落点在 x2。dir 是那一小截伸进框里的方向
+      modJoins.push([x1, y1, -1], [x2, y2, 1]);
+    };
+    // 当前模块框这一头的落点：从标题下面到底部上面，按对方框的上下顺序均分
+    const spreadY = list => list.map((_, i) => mid.y + 13 + (mid.h - 23) * (list.length > 1 ? i / (list.length - 1) : 0.5));
+    const ys = spreadY(left), yd = spreadY(right);
+    left.forEach((b, i) => modLink(b, leftX + boxW, b.y + 13, midX, ys[i], b.id, 'mid'));
+    right.forEach((b, i) => modLink(b, midX + midW, yd[i], rightX, b.y + 13, 'mid', b.id));
+  }
   // 亮着的线连到了哪些包：在这些行的连线边上画一个接点（一个小圆点加一小截线），
-  // 线多的时候一眼能看出线连的是哪几个包。上游的线连在框的右边，接点在行尾；下游连在左边，接点在行首
-  const joined = new Set(allPairs.filter(lineOn).map(l => l.id + '|' + l.pkg));
+  // 线多的时候一眼能看出线连的是哪几个包。两头都画：上游的框在行尾，下游的框在行首；当前模块的框两边都会有。
+  // 被依赖的那一端，线停在接点前面，箭头落在接点外边。
+  // 选中的是整个模块时不画包级别的线，行上也就不画接点
+  const joined = new Set(midSel ? [] : allPairs.filter(lineOn).map(l => l.id + '|' + l.pkg));
+  const joinedUp = new Set(midSel ? [] : upPairs.filter(lineOn).map(l => l.mid));
+  const joinedDown = new Set(midSel ? [] : downPairs.filter(lineOn).map(l => l.mid));
 
-  // 中间：当前模块的全部包。点一个就选中它
-  midRows.forEach(r => {
-    const changed = pkgChanged(r.pkg), isNew = pkgNew(r.pkg);
-    const node = document.createElementNS(NS, 'g');
-    node.setAttribute('class', 'focus-mid-svg' + (r.pkg === selectedPkg ? ' sel' : '') + (midOn(r) ? '' : ' off'));
-    node.setAttribute('transform', `translate(${midX},${r.y})`);
-    node.dataset.pkg = r.pkg;
-    node.appendChild(svgRect(0, 0, midW, r.h, ''));
-    if (changed) {
-      const w = Math.max(...r.lines.map(l => measureText(l, { bold: true })));
-      node.appendChild(svgRect(4, 3, Math.min(w + 12, midW - (isNew ? 48 : 8)), r.h - 6, 'focus-pill-svg' + (isNew ? ' new' : '')));
-    }
-    r.lines.forEach((line, i) => svgText(node, 10, 16 + i * 15, 'focus-mid-name-svg' + (changed ? (isNew ? ' new' : ' changed') : ''), line));
-    if (isNew) svgText(node, midW - 10, 16, 'focus-new-svg', '新增', 'end');
-    node.addEventListener('click', ev => { ev.stopPropagation(); selectFocusPkg(r.pkg); });
-    gBoxes.appendChild(node);
-  });
-
-  // 两侧：一个模块一个框。点标题或空白处是选中这个模块，点框里的包是选中那个包
-  const drawBox = (b, x) => {
+  // 画一个模块框。三列用的是同一种框：标题是模块，下面是包。isMid 表示这是中间那个当前模块
+  const drawBox = (b, x, isMid) => {
+    const w = isMid ? midW : boxW;
     const g2 = document.createElementNS(NS, 'g');
-    g2.setAttribute('class', 'focus-group-svg' + (selBox && b.id === selBox.id ? ' sel' : '') + (boxOn(b) ? '' : ' off'));
+    const pickedBox = midSel ? isMid : (selBox && b.id === selBox.id);
+    g2.setAttribute('class', 'focus-group-svg' + (isMid ? ' mid' : '') + (pickedBox ? ' sel' : '') +
+      (!isMid && !boxOn(b) ? ' off' : ''));
     g2.setAttribute('transform', `translate(${x},${b.y})`);
     g2.dataset.box = b.id;
-    g2.appendChild(svgRect(0, 0, boxW, b.h, ''));
-    g2.appendChild(svgRect(0, 0, boxW, 26, 'focus-ghead-svg'));
-    // 整个框是一块点击区，垫在文字下面
-    const hit = svgRect(0, 0, boxW, b.h, 'focus-boxhit-svg');
+    g2.appendChild(svgRect(0, 0, w, b.h, ''));
+    g2.appendChild(svgRect(0, 0, w, 26, 'focus-ghead-svg'));
+    // 整个框是一块点击区，垫在文字下面：点标题或空白处就是选中这个模块
+    const hit = svgRect(0, 0, w, b.h, 'focus-boxhit-svg');
     hit.addEventListener('click', ev => { ev.stopPropagation(); selectFocusGroup(b.id); });
+    // 双击一个上下游的模块：进到那个模块自己的视图
+    hit.addEventListener('dblclick', ev => { ev.stopPropagation(); if (!isMid && b.g) goModule(b.g); });
     g2.appendChild(hit);
     // 模块名字太长时截断加省略号，全名放悬停提示里
     const full = labelOf(b.g, b.key);
     let label = full;
-    if (measureText(label, { bold: true, size: 13.5 }) > boxW - 50) {
-      while (label.length > 1 && measureText(label + '…', { bold: true, size: 13.5 }) > boxW - 50) label = label.slice(0, -1);
+    if (measureText(label, { bold: true, size: 13.5 }) > w - 68) {
+      while (label.length > 1 && measureText(label + '…', { bold: true, size: 13.5 }) > w - 68) label = label.slice(0, -1);
       label += '…';
       const tip = document.createElementNS(NS, 'title');
       tip.textContent = full;
       g2.appendChild(tip);
     }
     svgText(g2, 10, 18, 'focus-gname-svg', label).setAttribute('pointer-events', 'none');
-    svgText(g2, boxW - 10, 18, 'focus-gcount-svg', String(b.list.length)).setAttribute('pointer-events', 'none');
+    svgText(g2, w - 10, 18, 'focus-gcount-svg', String(b.list.length)).setAttribute('pointer-events', 'none');
+    // 右栏正在显示这个模块框的详情：标题里数字的左边带「查看」标记
+    if (viewed.box === b.id) viewMarks.push([x + w - 10 - measureText(String(b.list.length), {}) - 19, b.y + 7]);
+    // 接点：小圆点在框的边上，一小截线伸进框里，和连过来的线接上
+    const drawJoin = (parent, edge, cy, dir) => {
+      const stub = document.createElementNS(NS, 'line');
+      stub.setAttribute('x1', edge);
+      stub.setAttribute('y1', cy);
+      stub.setAttribute('x2', edge + dir * 9);
+      stub.setAttribute('y2', cy);
+      stub.setAttribute('class', 'focus-join-svg');
+      parent.appendChild(stub);
+      const dot = document.createElementNS(NS, 'circle');
+      dot.setAttribute('cx', edge - dir * 3);
+      dot.setAttribute('cy', cy);
+      dot.setAttribute('r', 3.5);
+      dot.setAttribute('class', 'focus-join-svg');
+      parent.appendChild(dot);
+    };
     // 画一行。far 表示这个包和当前模块没有依赖：整行更淡，也没有线
     const drawRow = (r, far) => {
       const top = r.y - b.y, changed = pkgChanged(r.pkg), isNew = pkgNew(r.pkg);
       const row = document.createElementNS(NS, 'g');
       row.dataset.pkg = r.pkg;
-      row.setAttribute('class', [far && 'far', r.pkg === selectedPkg && 'sel'].filter(Boolean).join(' '));
+      // off 只用在中间这一列：选中的是别的模块时，和它没关系的包单独变暗
+      row.setAttribute('class', [far && 'far', r.pkg === selectedPkg && 'sel', isMid && !midOn(r) && 'off'].filter(Boolean).join(' '));
       g2.appendChild(row);
-      // 选中的就是这一行：蓝底加边框加粗，和中间选中的包一个意思。选中的样式盖过改动的胶囊
+      // 选中的就是这一行：蓝底加边框加粗。选中的样式盖过改动的胶囊
       const picked = r.pkg === selectedPkg;
       if (picked) {
-        const sel = svgRect(3, top - 1, boxW - 6, r.h + 2, 'focus-rowsel-svg');
+        const sel = svgRect(3, top - 1, w - 6, r.h + 2, 'focus-rowsel-svg');
         sel.setAttribute('pointer-events', 'none');
         row.appendChild(sel);
       } else if (changed) {
-        const w = Math.max(...r.lines.map(l => measureText(l, { bold: true })));
-        const pill = svgRect(4, top, Math.min(w + 12, boxW - (isNew ? 48 : 8)), r.h, 'focus-pill-svg' + (isNew ? ' new' : ''));
+        const tw = Math.max(...r.lines.map(l => measureText(l, { bold: true })));
+        const pill = svgRect(4, top, Math.min(tw + 12, w - (isNew ? 70 : 30)), r.h, 'focus-pill-svg' + (isNew ? ' new' : ''));
         pill.setAttribute('pointer-events', 'none');
         row.appendChild(pill);
       }
@@ -1120,45 +1394,58 @@ function renderFocus() {
         t.setAttribute('data-pkg', r.pkg);
         t.addEventListener('click', ev => { ev.stopPropagation(); selectFocusPkg(r.pkg); });
       });
-      if (isNew) svgText(row, boxW - 26, top + 13, 'focus-new-svg', '新增', 'end');
-      if (!far && joined.has(b.id + '|' + r.pkg)) {
-        const cy = top + r.h / 2;
-        const edge = b.side === 'up' ? boxW : 0;        // 线连在这条边上
-        const dir = b.side === 'up' ? -1 : 1;           // 往框里延伸的方向
-        const stub = document.createElementNS(NS, 'line');
-        stub.setAttribute('x1', edge);
-        stub.setAttribute('y1', cy);
-        stub.setAttribute('x2', edge + dir * 9);
-        stub.setAttribute('y2', cy);
-        stub.setAttribute('class', 'focus-join-svg');
-        row.appendChild(stub);
-        const dot = document.createElementNS(NS, 'circle');
-        dot.setAttribute('cx', edge - dir * 3);
-        dot.setAttribute('cy', cy);
-        dot.setAttribute('r', 3.5);
-        dot.setAttribute('class', 'focus-join-svg');
-        row.appendChild(dot);
+      if (isNew) svgText(row, isMid ? w - 48 : w - 62, top + 13, 'focus-new-svg', '新增', 'end');
+      const cy = top + r.h / 2;
+      if (!far && isMid) {
+        // 中间这一列两边都会连线：左边接上游，右边接下游
+        if (joinedUp.has(r.pkg)) drawJoin(row, 0, cy, 1);
+        if (joinedDown.has(r.pkg)) drawJoin(row, w, cy, -1);
+      } else if (!far && joined.has(b.id + '|' + r.pkg)) {
+        drawJoin(row, b.side === 'up' ? w : 0, cy, b.side === 'up' ? -1 : 1);
       }
+      // 右栏正在显示这个包的详情：行尾带「查看」标记（两侧的框在箭头左边）
+      if (viewed.pkg === r.pkg) viewMarks.push([x + (isMid ? w - 24 : w - 44), r.y + (r.h - 12) / 2]);
+      if (isMid) return;
       // 右边的箭头是下钻：进到这个包所在的模块并选中它。点名字只是看关系。热区比箭头本身大
-      const go = svgRect(boxW - 28, top, 28, r.h, 'focus-go-svg');
+      const go = svgRect(w - 28, top, 28, r.h, 'focus-go-svg');
       go.addEventListener('click', ev => { ev.stopPropagation(); goPkg(r.pkg); });
       row.appendChild(go);
-      svgText(row, boxW - 10, top + 13, 'focus-go-glyph-svg', '↗', 'end');
+      svgText(row, w - 10, top + 13, 'focus-go-glyph-svg', '↗', 'end');
     };
     b.rows.forEach(r => drawRow(r, false));
-    if (b.open && b.farRows.length) {
+    if (!isMid && b.open && b.farRows.length) {
       svgText(g2, 10, b.gapY - b.y + 13, 'focus-gap-svg', `和当前模块没有依赖 · ${b.farRows.length}`);
       b.farRows.forEach(r => drawRow(r, true));
     }
-    if (b.farRows.length) {
+    if (!isMid && b.farRows.length) {
       // 框底的开关：展开或收起这个模块里和当前模块没有依赖的包
       const more = svgText(g2, 10, b.toggleY - b.y + 13, 'focus-more-svg', b.open ? '收起无关包 ▴' : `展开无关包（${b.farRows.length}）▾`);
       more.addEventListener('click', ev => { ev.stopPropagation(); toggleFarBox(b.id); });
     }
     gBoxes.appendChild(g2);
   };
-  left.forEach(b => drawBox(b, leftX));
-  right.forEach(b => drawBox(b, rightX));
+  left.forEach(b => drawBox(b, leftX, false));
+  drawBox(mid, midX, true);
+  right.forEach(b => drawBox(b, rightX, false));
+  // 汇总线的接点：框都画完以后再画，压在框的上面
+  modJoins.forEach(([x, y, dir]) => {
+    const g = document.createElementNS(NS, 'g');
+    const stub = document.createElementNS(NS, 'line');
+    stub.setAttribute('x1', x);
+    stub.setAttribute('y1', y);
+    stub.setAttribute('x2', x + dir * 9);
+    stub.setAttribute('y2', y);
+    stub.setAttribute('class', 'focus-join-svg');
+    g.appendChild(stub);
+    const dot = document.createElementNS(NS, 'circle');
+    dot.setAttribute('cx', x - dir * 3);
+    dot.setAttribute('cy', y);
+    dot.setAttribute('r', 4);
+    dot.setAttribute('class', 'focus-join-svg');
+    g.appendChild(dot);
+    gBoxes.appendChild(g);
+  });
+  viewMarks.forEach(([mx, my]) => gBoxes.appendChild(viewMark(mx, my)));
 }
 
 // 量一段文字的像素宽度，不依赖布局时机：舞台隐藏时 getComputedTextLength 拿到的是 0。
@@ -1173,67 +1460,53 @@ function measureText(text, o) {
   return measureCtx.measureText(text).width;
 }
 
-// ---------- 面包屑（画在 SVG 左上角）----------
-// 用 SVG 画是为了跟图一起缩放平移，位置永远在画布左上角。
-function drawCrumb() {
-  const y = PAD + 16;
-  let x = PAD;
-
-  const seg = (text, cls, onClick) => {
-    const t = document.createElementNS(NS, 'text');
-    t.setAttribute('x', x);
-    t.setAttribute('y', y);
-    t.setAttribute('class', cls);
-    t.textContent = text;
-    if (onClick) {
-      t.style.cursor = 'pointer';
-      t.addEventListener('click', onClick);
-    }
-    gBoxes.appendChild(t);
-    // 用实际渲染宽度排下一段，中英文混排猜不准
-    const w = measureText(text, { mono: false, size: 13, bold: cls === 'crumb-cur-svg' });
-    x += w;
+// ---------- 面包屑（固定在页头，不跟图动）----------
+// 能点的段是蓝色、悬停有底色；最后一段是当前页，加粗黑色。它跟右栏正在显示的详情走（查看态）：
+// 在右栏点一行只改图上的选中，面包屑不变
+const crumbEl = document.getElementById('crumb');
+const groupName = g => g ? (g.label || g.display || g.path) : '…';
+const CRUMB_PIN = '<svg class="crumb-pin" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5a4.5 4.5 0 0 0-4.5 4.5c0 3.2 4.5 8.5 4.5 8.5s4.5-5.3 4.5-8.5A4.5 4.5 0 0 0 8 1.5zm0 6.2a1.8 1.8 0 1 1 0-3.6 1.8 1.8 0 0 1 0 3.6z" fill="currentColor"/></svg>';
+function renderCrumb() {
+  crumbEl.innerHTML = CRUMB_PIN;
+  const link = (text, tip, fn) => {
+    const s = document.createElement('span');
+    s.className = 'crumb-item';
+    s.textContent = text;
+    s.title = tip;
+    s.addEventListener('click', fn);
+    return s;
   };
-  const sep = () => {
-    const t = document.createElementNS(NS, 'text');
-    t.setAttribute('x', x);
-    t.setAttribute('y', y);
-    t.setAttribute('class', 'crumb-sep-svg');
-    t.textContent = ' / ';
-    gBoxes.appendChild(t);
-    x += 24;
-  };
-
-  seg('架构图', 'crumb-link-svg', () => {
-    mode = 'arch'; selectedGroup = null; render(); fit(); showEmpty('点击一个模块看详情');
-  });
-  sep();
-  const mod = currentGroup ? (currentGroup.label || currentGroup.display || currentGroup.path) : '…';
-  seg(mod, 'crumb-link-svg', () => {
-    mode = 'arch';
-    selectedGroup = currentGroup ? currentGroup.path : null;
-    render();
-    // 回架构图时把选中的模块滚到视野中间，不然点了像没反应
-    if (currentGroup) centerOnGroup(currentGroup.path);
-    if (currentGroup) showGroup(currentGroup);
-  });
-  sep();
-  if (selectedPkg) seg(rel(selectedPkg), 'crumb-cur-svg', null);
-  else if (focusGroup) {
-    const { key } = parseBoxId(focusGroup);
-    seg(labelOf(A.groups.find(x => x.path === key), key), 'crumb-cur-svg', null);
+  const cur = text => { const s = document.createElement('span'); s.className = 'crumb-cur'; s.textContent = text; s.title = text; return s; };
+  const sep = () => { const s = document.createElement('span'); s.className = 'crumb-sep'; s.textContent = '›'; return s; };
+  if (mode === 'arch') {
+    if (!panelGroup) { crumbEl.appendChild(cur('架构图')); return; }
+    crumbEl.append(link('架构图', '回到架构图，不选中任何模块', () => { mode = 'arch'; selectedGroup = null; showEmpty('点击一个模块看详情'); render(); fit(); }),
+      sep(), cur(groupName(panelGroup)));
+    return;
   }
-}
-
-// 把某个模块平移到画布中心，保持当前缩放
-function centerOnGroup(path) {
-  const g = A.groups.find(x => x.path === path);
-  if (!g) return;
-  const r = stage.getBoundingClientRect();
-  if (!r.width || !r.height) return;
-  view.x = r.width / 2 - (g.x + BOX_W / 2) * view.k;
-  view.y = r.height / 2 - (g.y + BOX_H / 2) * view.k;
-  applyView();
+  // 模块视图：架构图 › 来路上经过的模块… › 当前模块 › 右栏正在显示的包或模块框。
+  // 来路上的每一段都对应浏览器历史里的一条，点了是真的退到那一步；当前模块那一段点了是只看模块本身
+  crumbEl.append(link('架构图', '回到架构图', backToArch), sep());
+  trail.forEach((path, i) => {
+    const name = groupName(A.groups.find(x => x.path === path) || { path });
+    if (i < trail.length - 1) { crumbEl.append(link(name, '后退到这一步', () => history.go(-(trail.length - 1 - i))), sep()); return; }
+    let last = null;
+    if (viewed.pkg) last = rel(viewed.pkg);
+    else if (viewed.box && viewed.box !== 'mid') {
+      const { key } = parseBoxId(viewed.box);
+      last = labelOf(A.groups.find(x => x.path === key), key);
+    }
+    if (!last) { crumbEl.appendChild(cur(name)); return; }
+    crumbEl.append(link(name, '只看这个模块本身', () => {
+      selectedPkg = null;
+      focusGroup = 'mid';
+      viewed.pkg = null;
+      viewed.box = 'mid';
+      render();
+      showGroup(currentGroup, false);
+    }), sep(), cur(last));
+  });
+  if (!trail.length) crumbEl.appendChild(cur(groupName(currentGroup)));
 }
 
 // ---------- 面板 ----------
@@ -1247,25 +1520,31 @@ function showGroup(g, asContext = true) {
   const upstream = A.edges.filter(e => e.to === g.path);
   const downstream = A.edges.filter(e => e.from === g.path);
 
-  let html = '';
-  html += `<div class="kicker grp">模块</div>`;
-  html += `<div class="pkg-title">${esc(g.path)}</div>`;
   const editable = (field, cls, val, ph) =>
     `<div class="${cls} editable" contenteditable="true" spellcheck="false"
       data-kind="group" data-key="${esc(g.path)}" data-field="${field}"
       placeholder="${esc(ph)}" title="点这里编辑，失焦保存到仓库">${esc(val)}</div>`;
 
-  html += editable('label', 'pkg-name', g.label || g.display || g.path, '模块名');
+  // 头部：类型、名字（可以点开改）、路径、计数
+  let html = panelHead('grp', editable('label', 'phead-name', g.label || g.display || g.path, '模块名'), g.path,
+    `${len(g.packages)} 个包 · 层 ${g.min}~${g.max} · 上游 ${g.inDegree} · 下游 ${g.outDegree}`);
   html += editable('role', 'role', g.role || '', '一句话职责，点这里填');
-  html += `<div class="counts">${len(g.packages)} 个包 · 层 ${g.min}~${g.max} · 被依赖（上游）${g.inDegree} · 依赖（下游）${g.outDegree}</div>`;
   html += editable('note', 'note-box', g.note || '', '详细说明（可选）：为什么这么分、有什么坑');
-
-  // 本次变更放在依赖前面：review 的时候最先要看的就是它。行能点，点了进包页。
-  if (ch.length) {
-    html += blk(`本次变更 · ${ch.length} 个包`, pkgRows(ch, mode === 'focus'), true, 'file', 'group:changes');
+  // 不在它的模块视图里时，给一个入口进到图上看；已经在里面就不用了
+  if (mode !== 'focus' || !currentGroup || currentGroup.path !== g.path) {
+    html += `<div class="phead-go" data-go-group="${esc(g.path)}" title="在图上看这个模块和它上下的依赖">在图上看这个模块 ↗</div>`;
   }
 
-  // 上下游的模块每一行都能点：点进去看这个模块和它之间是哪几个包在依赖（模块视图）
+  // 顺序：本次变更 → 这个模块的包 → 上游 → 下游
+  if (ch.length) {
+    html += blk(`本次变更`, `${ch.length} 个包`, pkgRows(ch), true, 'file', 'group:changes');
+  }
+  // 这个模块的包。在模块视图里看的是一个上下游的模块时，分「和当前模块有依赖的」「没有的」两段打平列全名；
+  // 其它情况（当前模块自己、架构页）按目录分组列短名
+  const asSide = mode === 'focus' && currentGroup && currentGroup.path !== g.path;
+  html += sec('group:pkgs', `这个模块的包`, `${len(g.packages)} 个`, asSide ? sidePkgRows(g) : pkgRows(g.packages || []), 'block important', 'pkg');
+
+  // 上下游的模块每一行：点名字是在图上选中那个模块框（图上没有它的框就不动），点行尾的箭头进到它的视图
   const edgeBlock = (title, arr, mark, pick, side) => {
     if (!arr.length) return;
     let inner = '';
@@ -1273,24 +1552,26 @@ function showGroup(g, asContext = true) {
       const other = pick(e);
       const t = A.groups.find(x => x.path === other);
       const flag = e.mutual ? '<span class="note warn">互引</span>' : '';
-      inner += `<div class="row grp-link${e.mutual ? ' orphan' : ''}" data-side="${side}" data-key="${esc(other)}" title="点开看是哪几个包在依赖"><span class="mark">${mark}</span><span class="kind grp">模块</span><span class="name">${esc(t ? (t.label || t.display || t.path) : other)}</span>${flag}<span class="note">${e.count}</span></div>`;
+      inner += `<div class="row grp-link${e.mutual ? ' orphan' : ''}" data-side="${side}" data-key="${esc(other)}" title="点一下在图上选中它；点箭头进到它的视图"><span class="mark">${mark}</span><span class="kind grp">模块</span><span class="name">${esc(t ? (t.label || t.display || t.path) : other)}</span>${flag}<span class="note">${e.count}</span><span class="go" title="进到这个模块自己的视图">↗</span></div>`;
     });
-    html += blk(`${title} · ${arr.length} 个`, inner, false, 'grp', 'group:' + side);
+    html += blk(title, `${arr.length} 个`, inner, false, 'grp', 'group:' + side);
   };
   edgeBlock('上游 · 被谁依赖', upstream, '↑', e => e.from, 'up');
   edgeBlock('下游 · 依赖谁', downstream, '↓', e => e.to, 'down');
-
-  // 包是这一屏最重要的：能点进去，所以单独成块并加重底色
-  html += sec('group:pkgs', `这个模块的包 · ${len(g.packages)} 个`, pkgRows(g.packages || [], mode === 'focus'), 'block important', 'pkg');
 
   panel.innerHTML = html;
   panelGroup = g;
   if (asContext) currentGroup = g;
 }
 
-// 包列表：按目录前缀分组，目录头下面放短名，改过的带变更数。
-// 架构页的「本次变更」和「包」两块共用，同一个包在两块里长得一样。
-function pkgRows(packages, pick) {
+// 右栏里的一行包。点名字是在图上选中它，点行尾的「↗」才是进到它所在的模块。
+// far：这个包和当前模块没有依赖（看一个上下游模块的详情时才有），整行更淡
+function pkgRow(p, nameHTML, far) {
+  const c = pkgChanged(p);
+  return `<div class="row pkg-pick${far ? ' far' : ''}${c ? ' orphan' : ''}${p === selectedPkg ? ' sel' : ''}" data-pkg="${esc(p)}" title="${esc(p)}"><span class="mark${c ? ' mod' : ''}">${c ? '●' : '·'}</span><span class="kind pkg">包</span><span class="name">${nameHTML}</span>${c ? badgeHTML(p) : ''}${goTag(p)}</div>`;
+}
+// 包列表：按目录前缀分组，目录头下面放短名，改过的带变更数。「本次变更」和「这个模块的包」共用
+function pkgRows(packages) {
   const byDir = new Map();
   packages.slice().sort().forEach(p => {
     const r = rel(p);
@@ -1305,57 +1586,20 @@ function pkgRows(packages, pick) {
       const r = rel(p);
       // 根目录下的包没有斜杠，dir 记成 '.'，此时短名就是它自己
       const short = dir === '.' ? r : r.slice(dir.length + 1);
-      const c = pkgChanged(p);
-      const badge = c ? badgeHTML(p) : '';
-      html += `<div class="row ${pick ? 'pkg-pick' : 'pkg-link'}${p === selectedPkg ? ' sel' : ''}" data-pkg="${esc(p)}" title="${esc(r)}"><span class="mark${c ? ' mod' : ''}">${c ? '●' : '·'}</span><span class="kind pkg">包</span><span class="name">${esc(short)}</span>${badge}${pick ? goTag(p) : ''}</div>`;
+      html += pkgRow(p, esc(short));
     });
   });
   return html;
 }
-
-// 包页右栏最上面：当前包所在的组里还有哪些包。
-// 固定不滚走，点一个就换中间的图和下面的详情，不用回架构图再进一次。
-// 只有一个包的组没有可切换的对象，不画这块。
-function siblingNav(p) {
-  const g = moduleOfPkg.get(p);
-  const all = (g && g.packages || []).slice();
-  if (all.length < 2) return '';
-  // 有改动的排前面：进包页多半是来 review 的，这份列表正好当检查清单；其余按路径。
-  all.sort((a, b) => (pkgChanged(b) - pkgChanged(a)) || a.localeCompare(b));
-  let html = '', lastDir = null;
-  all.forEach(x => {
-    const r = rel(x);
-    const dir = r.includes('/') ? r.slice(0, r.lastIndexOf('/')) : '.';
-    if (dir !== lastDir) {
-      html += `<div class="dir-head">${esc(dir === '.' ? '（根目录）' : dir)}</div>`;
-      lastDir = dir;
-    }
-    const short = dir === '.' ? r : r.slice(dir.length + 1);
-    const c = pkgChanged(x);
-    const mark = `<span class="mark${c ? ' mod' : ''}">${c ? '●' : '·'}</span>`;
-    // 当前行把「包」这一格换成「当前」：用的是同一列，不占名字的宽度，也不只靠颜色区分
-    const kind = `<span class="kind pkg">${x === p ? '当前' : '包'}</span><span class="name">${esc(short)}</span>`;
-    const badge = c ? badgeHTML(x) : '';
-    if (x === p) {
-      html += `<div class="row pkg-row cur" data-pkg="${esc(x)}" title="当前包：${esc(r)}">${mark}${kind}${badge}</div>`;
-      return;
-    }
-    html += `<div class="row pkg-pick pkg-row" data-pkg="${esc(x)}" title="${esc(r)}">${mark}${kind}${badge}${goTag(x)}</div>`;
-  });
-  return sec('pkg:siblings', `同组的包 · ${all.length} 个`, html, 'plain pkg-nav', 'pkg');
-}
-
-// 列表每次换包都会重建，滚动位置会丢，先放回去；
-// 当前包落在看不见的位置时（比如从中间的图切过来），把它滚到中间。
-function keepNavInView(top) {
-  const nav = panel.querySelector('.pkg-nav .sec-body');
-  if (!nav) return;
-  nav.scrollTop = top;
-  const cur = nav.querySelector('.cur');
-  if (!cur) return;
-  const nr = nav.getBoundingClientRect(), cr = cur.getBoundingClientRect();
-  if (!nr.height || (cr.top >= nr.top && cr.bottom <= nr.bottom)) return;
-  nav.scrollTop += cr.top - nr.top - nr.clientHeight / 2;
+// 看的是一个上下游模块的详情时，它的包分两段打平列全名：和当前模块有依赖的在前，没有的在后（更淡），
+// 和图上那个框里的顺序一样，对照着看方便
+function sidePkgRows(g) {
+  const mids = new Set(currentGroup.packages || []);
+  const related = p => (pkgRev.get(p) || []).some(m => mids.has(m)) || (pkgDeps.get(p) || []).some(m => mids.has(m));
+  const yes = [], no = [];
+  (g.packages || []).slice().sort((a, b) => (pkgChanged(b) - pkgChanged(a)) || a.localeCompare(b)).forEach(p => (related(p) ? yes : no).push(p));
+  return yes.map(p => pkgRow(p, escPath(rel(p)))).join('') +
+    (no.length ? `<div class="row-gap">和当前模块没有依赖 · ${no.length}</div>` + no.map(p => pkgRow(p, escPath(rel(p)), true)).join('') : '');
 }
 
 function showPkg(p) {
@@ -1365,27 +1609,22 @@ function showPkg(p) {
   // 上游是依赖我的，下游是我依赖的；右栏的两块列表按这个顺序排
   const ins = (pkgRev.get(p) || []).slice().sort();
   const outs = (pkgDeps.get(p) || []).slice().sort();
-  const navOld = panel.querySelector('.pkg-nav .sec-body');
-  const navTop = navOld ? navOld.scrollTop : 0;
-  let html = '';
-  html += `<div class="kicker pkg">包</div>`;
-  html += siblingNav(p);
-  html += `<div class="pkg-title">${esc(p)}</div>`;
-  html += `<div class="pkg-name">${esc(rel(p))}</div>`;
-  const badge = pkgChanged(p) ? ` · ${esc(changeLabel(p) === '新增' ? '新增' : '变更 ' + changeLabel(p))}` : '';
-  html += `<div class="counts">${syms.length} 个符号 · 上游 ${len(pkgRev.get(p))} · 下游 ${len(pkgDeps.get(p))}${badge}</div>`;
 
-  // 本次变更放最前面：文件级在前（git 看到的所有改动），符号级在后（结构上增删了什么）
+  const badge = pkgChanged(p) ? ` · ${esc(changeLabel(p) === '新增' ? '新增' : '变更 ' + changeLabel(p))}` : '';
+  let html = panelHead('pkg', esc(rel(p)), p, `${syms.length} 个符号 · 上游 ${ins.length} · 下游 ${outs.length}${badge}`);
+
+  // 顺序：本次变更 → 类型 → 函数 → 上游 → 下游。
+  // 文件级在前（git 看到的所有改动），符号级在后（结构上增删了什么）
   if (fs.length || d) html += changeBlock(fs, d);
 
   html += typeSection(syms);
 
   const funcs = syms.filter(s => s.kind === 'func');
   if (funcs.length) {
-    html += sec('pkg:func', `函数 · ${funcs.length} 个`, `<div class="chips">${funcs.map(f => chip(f)).join('')}</div>`, 'plain', 'sym');
+    html += sec('pkg:func', `函数`, `${funcs.length} 个`, `<div class="chips">${funcs.map(f => chip(f)).join('')}</div>`, 'plain', 'sym');
   }
 
-  // 依赖列表放最后，没点开只列前 12 个包。按所属模块分组：组名和顺序跟中间的图一致（包多的在前），
+  // 上游、下游没点开只列前 12 个包。按所属模块分组：名字和顺序跟中间的图一致（包多的在前），
   // 看图的时候好对照。组标题不占 12 个的数。
   const listDeps = (title, arr, mark, key) => {
     if (!arr.length) return;
@@ -1406,21 +1645,20 @@ function showPkg(p) {
       for (const x of v.items) {
         if (!open && shown >= 12) break;
         const c = pkgChanged(x);
-        inner += `<div class="row pkg-pick${c ? ' orphan' : ''}" data-pkg="${esc(x)}" title="${esc(x)}"><span class="mark${c ? ' mod' : ''}">${c ? '●' : mark}</span><span class="kind pkg">包</span><span class="name">${esc(rel(x))}</span>${c ? badgeHTML(x) : ''}${goTag(x)}</div>`;
+        inner += `<div class="row pkg-pick${c ? ' orphan' : ''}" data-pkg="${esc(x)}" title="${esc(x)}"><span class="mark${c ? ' mod' : ''}">${c ? '●' : mark}</span><span class="kind pkg">包</span><span class="name">${escPath(rel(x))}</span>${c ? badgeHTML(x) : ''}${goTag(x)}</div>`;
         shown++;
       }
     }
     if (!open && arr.length > 12) {
       inner += `<div class="more" data-rest="${esc(key)}">…还有 ${arr.length - 12} 个，点开展开</div>`;
     }
-    html += blk(`${title} · ${arr.length} 个`, inner, false, 'pkg', 'pkg:' + key);
+    html += blk(title, `${arr.length} 个`, inner, false, 'pkg', 'pkg:' + key);
   };
   // 被依赖的一方叫上游，依赖的一方叫下游，和中间的图、和架构图从上到下的方向一致
   listDeps('上游 · 被依赖', ins, '↑', 'rev');
   listDeps('下游 · 依赖', outs, '↓', 'deps');
 
   panel.innerHTML = html;
-  keepNavInView(navTop);
   markActive();
 }
 
@@ -1451,7 +1689,7 @@ function typeSection(syms) {
   if (others.length) {
     inner += `<div class="sub-head">其他方法 · ${others.length}</div><div class="chips">${others.map(m => chip(m)).join('')}</div>`;
   }
-  return sec('pkg:type', `类型 · ${types.length} 个 · 方法 · ${methods.length} 个`, inner, 'plain', 'sym');
+  return sec('pkg:type', `类型和方法`, `${types.length} 个类型 · ${methods.length} 个方法`, inner, 'plain', 'sym');
 }
 
 // 本次变更块：文件行点开看整个文件的 diff；符号行点开滚到该符号所在的 hunk。
@@ -1485,7 +1723,7 @@ function changeBlock(fs, d) {
       inner += `<div class="row chg" data-file="${esc(pos.file || '')}" data-line="${pos.line || 0}" data-side="${side}" title="${esc(chgNote(x) || '点开看 diff')}" ><span class="mark ${cls}">${mark}</span><span class="kind sym">${esc(KIND_CN[x.Node.kind] || x.Node.kind)}</span><span class="name">${esc(x.Node.recv ? x.Node.recv + '.' + x.Node.name : x.Node.name)}</span><span class="note">${esc(chgNote(x))}</span></div>`;
     });
   }
-  return blk(`本次变更 · ${fs.length} 个文件 · ${rows.length} 个符号`, inner, true, 'file', 'pkg:changes');
+  return blk(`本次变更`, `${fs.length} 个文件 · ${rows.length} 个符号`, inner, true, 'file', 'pkg:changes');
 }
 
 function chgNote(x) {
@@ -1506,15 +1744,13 @@ function baseName(p) {
 
 function showEmpty(msg) {
   panel.innerHTML = `<div class="empty">${msg}</div>`;
+  panelGroup = null;
 }
 
 // ---------- 事件 ----------
 gBoxes.addEventListener('click', ev => {
   const back = ev.target.closest('.back-btn-svg');
   if (back) return;
-
-  // 面包屑上的文字单独处理，不参与下面的分组逻辑
-  if (ev.target.closest('.crumb-link-svg')) return;
 
   // 模块视图里点两侧框中的包名：选中它
   const item = ev.target.closest('.focus-item-svg');
@@ -1527,20 +1763,28 @@ gBoxes.addEventListener('click', ev => {
 
   const grpEl = ev.target.closest('.grp-svg');
   if (grpEl) {
-    selectedGroup = selectedGroup === grpEl.dataset.path ? null : grpEl.dataset.path;
+    // 双击进模块视图。第二次单击紧跟着第一次时先不动，不然会把刚选中的模块又取消掉，画面闪一下
+    const now = performance.now();
+    const again = lastGrpClick.path === grpEl.dataset.path && now - lastGrpClick.at < 320;
+    lastGrpClick = { path: grpEl.dataset.path, at: now };
+    if (again) return;
+    // 点模块就是选中它并看它的详情，已经选中的再点一下也不变。取消选中只靠点空白处，
+    // 不然「先单击选中、再双击进视图」时第一次单击会把它取消掉，右栏还会闪一下
+    selectedGroup = grpEl.dataset.path;
+    showGroup(A.groups.find(x => x.path === grpEl.dataset.path));
     render();
-    if (selectedGroup) showGroup(A.groups.find(g => g.path === grpEl.dataset.path));
-    else showEmpty('点击一个模块看详情');
   }
 });
 
-gBoxes.addEventListener('mouseover', ev => {
-  const pkgEl = ev.target.closest('.pkg');
-  if (pkgEl && !selectedPkg) showPkg(pkgEl.dataset.pkg);
+// 架构图上双击一个模块：进到它的模块视图，选中的是这个模块本身，不选具体的包
+gBoxes.addEventListener('dblclick', ev => {
+  if (mode !== 'arch') return;
   const grpEl = ev.target.closest('.grp-svg');
-  if (grpEl && !selectedGroup) showGroup(A.groups.find(g => g.path === grpEl.dataset.path));
+  if (grpEl) goModule(A.groups.find(g => g.path === grpEl.dataset.path));
 });
 
+// 架构图上不再做「悬停预览」：原来没选中时悬停一个模块就把右栏换成它的详情，鼠标移开右栏和图上的「查看」
+// 标记却留在最后悬停的那个模块上，和点选出来的详情分不清。现在右栏只跟点击走，悬停只亮对应元素
 // 平移缩放
 const stage = document.getElementById('stage');
 let view = { x: 0, y: 0, k: 1 };
@@ -1548,6 +1792,7 @@ const world = svg.querySelector('#world');
 function applyView() {
   world.setAttribute('transform', `translate(${view.x},${view.y}) scale(${view.k})`);
   syncInlineEdits();
+  syncGroupTools();
 }
 // 缩放、平移、重新适配都会挪动层名，盖在它上面的就地编辑框要跟着走
 function syncInlineEdits() {
@@ -1590,7 +1835,7 @@ let drag = null;
 stage.addEventListener('mousedown', ev => {
   // 层名也要排除：松手时重画会把文字元素换掉，click 就落空了
   if (ev.target.closest('.grp-svg') || ev.target.closest('.pkg') || ev.target.closest('.back-btn-svg') ||
-      ev.target.closest('.focus-mid-svg') || ev.target.closest('.focus-group-svg') ||
+      ev.target.closest('.grp-tools') || ev.target.closest('.grp-rename') || ev.target.closest('.focus-group-svg') ||
       ev.target.closest('.band-edit-svg') || ev.target.closest('.inline-edit')) return;
   drag = { x: ev.clientX, y: ev.clientY, vx: view.x, vy: view.y, moved: false };
   stage.classList.add('dragging');
@@ -1610,17 +1855,171 @@ window.addEventListener('mouseup', () => {
   drag = null;
   stage.classList.remove('dragging');
   if (!wasClick) return;
-  // 只有架构图点空白才取消选中。包图点空白什么都不做——
-  // 要回去用左上角的面包屑，误触不该丢掉当前视图。
-  if (mode === 'arch') { selectedGroup = null; render(); showEmpty('点击一个模块看详情'); }
+  // 只有架构图点空白才取消选中（右栏清空）。包图点空白什么都不做——
+  // 要回去用页头的面包屑，误触不该丢掉当前视图。右栏先清再重画，面包屑跟着右栏走
+  if (mode === 'arch') { selectedGroup = null; showEmpty('点击一个模块看详情'); render(); }
 });
+
+// ---------- 架构图上选中模块的气泡 ----------
+// 选中的模块框右侧冒出两个圆气泡：改名、进入视图。全部直接摆出来，不收进菜单。
+// 做成 HTML 浮层而不是画在 SVG 里：图缩放时它不变小；图平移缩放时按框的位置重新定位
+let grpTools = null;      // 两个气泡的容器（原点在框的右边沿、竖向中点）
+let grpRename = null;     // 改名的胶囊，打开时替换掉改名那个气泡
+let quietTools = false;   // 这一次重建气泡不播弹出动画（改名保存后图重画，气泡跟着重建，不该再弹一遍）
+const BUBBLE = 48, BUBBLE_GAP = 8;   // 气泡直径、两个气泡之间的距离
+const ICON_EDIT = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M11.3 2.7l2 2L5.6 12.4l-2.8.8.8-2.8z"/></svg>';
+const ICON_GO = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 10.5l5-5M6.5 5.5h4v4"/></svg>';
+const ICON_OK = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-6.5"/></svg>';
+const ICON_NO = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg>';
+function svgButton(cls, icon, tip, fn) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = cls;
+  b.title = tip;
+  b.innerHTML = icon;
+  b.addEventListener('click', fn);
+  return b;
+}
+// 气泡的位置：框右边沿外 10 像素，两个气泡竖着排在框的上下（中点上下各半个气泡多一点）
+const BUBBLE_X = 10, BUBBLE_DY = 28;
+// 气泡从框的边沿弹出来：出发点在框的边沿上，轨迹朝着背离框中心的方向（角度对着框的中心），
+// 冲过头再弹回来。每个气泡按自己的位置算方向和距离
+function popOut(el, fromX, fromY, delay) {
+  const len = Math.hypot(fromX, fromY) || 1;
+  const over = 0.22;   // 冲过头的比例
+  el.animate([
+    { transform: `translate(${fromX}px, ${fromY}px) scale(.2)`, opacity: 0, easing: 'cubic-bezier(.2,.7,.3,1)' },
+    { transform: `translate(${-fromX * over}px, ${-fromY * over}px) scale(1.12)`, opacity: 1, offset: .58, easing: 'cubic-bezier(.4,0,.6,1)' },
+    { transform: `translate(${fromX * 0.06}px, ${fromY * 0.06}px) scale(.97)`, offset: .8, easing: 'cubic-bezier(.4,0,.6,1)' },
+    { transform: 'none', opacity: 1 },
+  ], { duration: 420, delay, fill: 'backwards' });
+}
+function syncGroupTools() {
+  const g = mode === 'arch' && selectedGroup ? document.querySelector(`.grp-svg[data-path="${CSS.escape(selectedGroup)}"]`) : null;
+  if (!g) { closeGroupTools(); return; }
+  // 选中的框换了（或者刚重画过）才重建，平移缩放只挪位置，不重放弹出动画
+  if (!grpTools || grpTools._for !== g) {
+    closeGroupTools();
+    const grp = A.groups.find(x => x.path === selectedGroup);
+    grpTools = document.createElement('div');
+    grpTools.className = 'grp-tools';
+    grpTools._for = g;
+    grpTools._grp = grp;
+    const edit = svgButton('tool-bubble', ICON_EDIT, '修改名字：气泡从中展开成输入框，回车保存、Esc 取消，清空恢复默认名', () => startRename(grp));
+    const go = svgButton('tool-bubble', ICON_GO, '进入这个模块的视图（等于双击）', () => goModule(grp));
+    edit.style.left = go.style.left = BUBBLE_X + 'px';
+    edit.style.top = (-BUBBLE_DY - BUBBLE / 2) + 'px';
+    go.style.top = (BUBBLE_DY - BUBBLE / 2) + 'px';
+    edit._dy = -BUBBLE_DY; go._dy = BUBBLE_DY;
+    grpTools.append(edit, go);
+    stage.appendChild(grpTools);
+    if (!quietTools) popBubbles();
+    quietTools = false;
+  }
+  placeGroupTools(g);
+  if (grpRename) placeRename(g);
+}
+// 容器的原点放在框的右边沿、竖向中点；气泡相对它定位
+function placeGroupTools(g) {
+  const r = g.getBoundingClientRect(), sr = stage.getBoundingClientRect();
+  grpTools.style.left = (r.right - sr.left) + 'px';
+  grpTools.style.top = (r.top - sr.top + r.height / 2) + 'px';
+}
+function placeRename(g) {
+  const r = g.getBoundingClientRect(), sr = stage.getBoundingClientRect();
+  grpRename.style.left = (r.right - sr.left + BUBBLE_X) + 'px';
+  grpRename.style.top = (r.top - sr.top + r.height / 2 - BUBBLE_DY - BUBBLE / 2) + 'px';
+}
+// 弹出：出发点在框的右边沿上（气泡中心正好落在边沿线上）。框中心、出发点、气泡终点在同一条线上，
+// 所以气泡是沿着「背离框中心」的方向飞出来的。第二个气泡晚 80 毫秒出发，有先后
+function popBubbles() {
+  const g = grpTools._for;
+  const halfW = g.getBoundingClientRect().width / 2;
+  [...grpTools.children].forEach((el, i) => {
+    const dy = el._dy;                            // 气泡中心在竖向偏离框中点的量
+    const dx = BUBBLE_X + BUBBLE / 2;             // 气泡中心离框右边沿的距离
+    const k = halfW / (halfW + dx);               // 出发点在「框中心 → 终点」线上的比例
+    popOut(el, -dx, dy * (k - 1), i * 80);
+  });
+}
+function closeGroupTools() {
+  if (grpTools) { grpTools.remove(); grpTools = null; }
+  if (grpRename) { grpRename.remove(); grpRename = null; }
+}
+// 改名：改名那个气泡从中劈开，左半圆留在原地，向右展开成胶囊（中间输入框、右边确认和取消）
+function startRename(grp) {
+  const was = grp.label || '';
+  const g = grpTools._for;
+  const edit = grpTools.querySelector('.tool-bubble');
+  const pill = document.createElement('div');
+  pill.className = 'grp-rename';
+  const cap = document.createElement('div');
+  cap.className = 'cap';
+  cap.innerHTML = ICON_EDIT;
+  const inp = document.createElement('input');
+  inp.value = was;
+  inp.placeholder = grp.display || grp.path;
+  inp.title = '回车保存，Esc 取消；清空恢复默认名';
+  let done = false;
+  const finish = save => {
+    if (done) return;
+    done = true;
+    const v = inp.value.trim();
+    const changed = save && v !== was;
+    // 确认和取消都是把胶囊收回到那个圆气泡：收到 48 像素时正好和改名气泡一个样子，这时把它换回来。
+    // 不重建气泡，也就不会再弹一遍
+    const collapse = () => {
+      const w = pill.getBoundingClientRect().width;
+      pill.animate([{ width: w + 'px' }, { width: BUBBLE + 'px' }], { duration: 90, easing: 'cubic-bezier(.4,0,.6,1)', fill: 'forwards' })
+        .onfinish = () => {
+          pill.remove();
+          grpRename = null;
+          if (changed) {
+            grp.label = v;
+            saveAnno('group', grp.path, v, 'label');
+            quietTools = true;                      // 图重画时气泡跟着重建，但不要再弹
+            render();
+            if (panelGroup === grp) showGroup(grp);
+          } else {
+            edit.style.visibility = '';
+          }
+        };
+    };
+    collapse();
+  };
+  inp.addEventListener('keydown', ev => {
+    if (isImeKey(ev)) return;
+    if (ev.key === 'Enter') { ev.preventDefault(); finish(true); }
+    else if (ev.key === 'Escape') { ev.preventDefault(); finish(false); }
+  });
+  pill.append(cap, inp,
+    svgButton('', ICON_OK, '保存', () => finish(true)),
+    svgButton('', ICON_NO, '取消', () => finish(false)));
+  // 胶囊的宽度：放得下名字就行，但不超出画面
+  const sr = stage.getBoundingClientRect();
+  const left = g.getBoundingClientRect().right - sr.left + BUBBLE_X;
+  const want = Math.max(300, Math.min(560, inp.value.length * 14 + 48 + 80 + 28));
+  const width = Math.max(BUBBLE + 120, Math.min(want, sr.width - left - 8));
+  pill.style.width = BUBBLE + 'px';
+  edit.style.visibility = 'hidden';
+  grpRename = pill;
+  stage.appendChild(pill);
+  placeRename(g);
+  pill.animate([{ width: BUBBLE + 'px' }, { width: width + 'px' }], { duration: 160, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'forwards' })
+    .onfinish = () => { pill.style.width = width + 'px'; };
+  setTimeout(() => { inp.focus(); inp.select(); }, 80);
+}
 
 // ---------- 标题区：首页、仓库、从哪到哪、缓存 ----------
 // 仓库和对比的两端都是 URL 参数。下拉改了就跳 URL，所以任何一个状态都能当书签。
 const repoPath = DATA.repo || '';
 const PARAMS = DATA.params || { repo: repoPath };
-document.getElementById('title').textContent =
-  'fathom · ' + (repoPath.split('/').filter(Boolean).pop() || '');
+// 页头只写产品名，仓库名在旁边的下拉框里
+document.getElementById('title').textContent = 'fathom';
+// 当前分支写在仓库名后面。页面数据里没有单独的字段，从对比说明那句话里取（「工作区（当前在 main）」）
+const branchMatch = /当前在 ([^）)]+)/.exec((DATA.compare && DATA.compare.text) || '');
+const branchTag = document.getElementById('branchTag');
+if (branchMatch) { branchTag.hidden = false; branchTag.textContent = branchMatch[1]; }
 
 // 切仓库、切对比都是跳页面，服务端可能要索引几秒。跳之前先盖一层转圈，
 // 新页面一出来自然就盖掉了。
@@ -1633,6 +2032,8 @@ function showLoading(msg) {
 function go(change) {
   const q = new URLSearchParams(location.search);
   Object.keys(change).forEach(k => { if (change[k]) q.set(k, change[k]); else q.delete(k); });
+  // 换仓库：原来停在哪个模块、哪个包，换个仓库就没有了。只是换对比的两端时保留，页面回来还落在原来那一屏
+  if (change.repo) ['m', 'p', 'b', 'g'].forEach(k => q.delete(k));
   showLoading(change.repo ? '正在打开仓库，第一次要索引几秒…' : '正在对比，第一次用到某个版本要索引几秒…');
   // 等 50 毫秒再跳，保证转圈先画出来；这点延迟人感觉不到
   setTimeout(() => { location.href = '/?' + q.toString(); }, 50);
@@ -1774,17 +2175,23 @@ if (DATA.diff) {
   // 基线或目标建不起来（比如那个版本还没提交过代码）：地图照常看，只是没有对比
   sum.push('没有对比：' + (DATA.compareError || DATA.baselineError));
 }
+// 谁跟谁比不在这里写：两个下拉框就是答案；HEAD、分叉点是什么放在目标下拉框的悬停提示里
+if (DATA.compare && DATA.compare.text) targetSel.title = '目标：改动之后的版本。' + DATA.compare.text;
 const summaryEl = document.getElementById('summary');
-// 谁跟谁比写在最前面，用大白话；HEAD、分叉点是什么，悬停看
-if (DATA.compare && DATA.compare.text) sum.unshift(DATA.compare.text);
-summaryEl.textContent = sum.join(' · ');
-summaryEl.title = (DATA.compare && DATA.compare.tip) || '';
-if (PARAMS.target) {
-  const a = document.createElement('a');
-  a.textContent = ' ← 改回工作区';
-  a.title = '去掉 target 参数';
-  a.addEventListener('click', () => go({ target: null }));
-  summaryEl.appendChild(a);
+// 页头第二行、面包屑右边的当前页信息：架构页是整张图的规模和变更，模块视图是当前模块的规模和上下依赖
+function renderSummary() {
+  const parts = mode === 'focus' && currentGroup
+    ? [`${len(currentGroup.packages)} 个包`, `层 ${currentGroup.min}~${currentGroup.max}`, `上游 ${currentGroup.inDegree}`, `下游 ${currentGroup.outDegree}`]
+    : sum;
+  summaryEl.textContent = parts.join(' · ');
+  summaryEl.title = (DATA.compare && DATA.compare.tip) || '';
+  if (PARAMS.target) {
+    const a = document.createElement('a');
+    a.textContent = ' ← 改回工作区';
+    a.title = '去掉 target 参数';
+    a.addEventListener('click', () => go({ target: null }));
+    summaryEl.appendChild(a);
+  }
 }
 
 // ---------- 标注保存 ----------
@@ -2160,23 +2567,32 @@ panel.addEventListener('click', ev => {
   if (chip) { openSrc(chip.dataset.file, +chip.dataset.line || 0); return; }
   const more = ev.target.closest('.more');
   if (more) { expandedDeps.add(more.dataset.rest); showPkg(selectedPkg); return; }
-  // 两条规则：点包是选中它，点模块是看它和当前模块的关系；只有箭头才跳走
+  // 右栏里的点击只改图上的选中，右栏自己不动：点包是在图上选中这个包，点模块是在图上选中那个模块框；
+  // 要看它们的详情，到图上点。只有箭头才跳走
+  // 箭头都是跳走：包的箭头进到它所在的模块，模块的箭头进到那个模块自己的视图
   const go = ev.target.closest('.go');
-  if (go) { const r = go.closest('[data-pkg]'); if (r) goPkg(dataOf(r, 'data-pkg')); return; }
+  if (go) {
+    const r = go.closest('[data-pkg]');
+    if (r) { goPkg(dataOf(r, 'data-pkg')); return; }
+    const m = go.closest('.grp-link');
+    if (m) goModule(A.groups.find(g => g.path === m.dataset.key));
+    return;
+  }
   const pick = ev.target.closest('.pkg-pick');
   if (pick) { pickPkg(dataOf(pick, 'data-pkg')); return; }
-  // 架构页上模块详情里的包行：这里还没有「选中一个包」一说，点了就是进模块视图并选中它
-  const link = ev.target.closest('.pkg-link');
-  if (link) { goPkg(dataOf(link, 'data-pkg')); return; }
-  // 模块详情里上游、下游的模块行：看这个模块和它之间的包级依赖
+  // 模块详情开头的入口：进到这个模块自己的视图
+  const enter = ev.target.closest('.phead-go');
+  if (enter) { goModule(A.groups.find(g => g.path === enter.dataset.goGroup)); return; }
+  // 模块详情里上游、下游的模块行：图上换成这个模块和它之间的包级依赖，右栏不动
   const grp = ev.target.closest('.grp-link');
-  if (grp) goModuleFocus(panelGroup || currentGroup, grp.dataset.key, grp.dataset.side);
+  if (grp) pickModuleRow(grp);
 });
 
 // 进模块视图并选中一个包。架构页的包行、右栏的同组包、搜索框都走这里。
 // 模块就是这个包所在的模块；外部包没有模块，留在当前模块里，只把选中换成它。
 function goPkg(p) {
   const g = moduleOfPkg.get(p);
+  viewed.pkg = p; viewed.box = null;
   if (!g && !currentGroup) { showPkg(p); return; }     // 连当前模块都没有：只在右栏看详情
   // 第一次进模块视图，或者换了一个模块，才重新适配画面；在同一个模块里点来点去，画面不动
   const enter = mode !== 'focus' || !currentGroup || !g || g.path !== currentGroup.path;
@@ -2206,9 +2622,12 @@ function toggleFarBox(id) {
   if (was !== null && now !== null && now !== was) { view.y -= (now - was) * view.k; applyView(); }
 }
 
-// 在当前模块视图里选中右栏点到的包。不跳页：要去它所在的模块，点它旁边的箭头。
+// 右栏的包行点了一下：只改图上的选中，右栏一个字都不动。
+// 右栏是正在读的上下文，在里面点一行是想让图指给自己看，不是要换掉它；要看这个包的详情，到图上点它。
+// 不跳页：要去它所在的模块，点它旁边的箭头。
 function pickPkg(p) {
-  if (mode !== 'focus' || !currentGroup) { goPkg(p); return; }
+  // 架构图上没有包，右栏点包行没有东西可以选中：不动。要进它所在的模块，点行尾的箭头
+  if (mode !== 'focus' || !currentGroup) return;
   // 它所在的模块框如果收着「无关包」，先点开，不然图上没有这一行可以亮
   const g = moduleOfPkg.get(p);
   if (g && g !== currentGroup) {
@@ -2218,15 +2637,21 @@ function pickPkg(p) {
       if (box && !box.querySelector(`g[data-pkg="${CSS.escape(p)}"]`)) expandedBoxes.add(id);
     });
   }
-  selectFocusPkg(p);
+  // 图上还是没有这一行（这个包所在的模块和当前模块没有直接依赖）：不动
+  const sel = `.focus-group-svg g[data-pkg="${CSS.escape(p)}"]`;
+  if (!document.querySelector(sel)) return;
+  selectFocusPkg(p, true, sel);
 }
 
 // 模块视图里点一个包（中间的，或者两侧框里的）：只换选中和线，画面不挪。
-function selectFocusPkg(p) {
+// fromPanel 为真表示是右栏的包行点过来的：只换选中态，右栏不重绘，只给对应的那行加个选中底色
+function selectFocusPkg(p, fromPanel, sel) {
   selectedPkg = p;
   focusGroup = null;
   mode = 'focus';
+  if (!fromPanel) { viewed.pkg = p; viewed.box = null; }
   render();
+  if (fromPanel) { markPanelSel(); ensureVisible(sel || `.focus-group-svg g[data-pkg="${CSS.escape(p)}"]`); return; }
   showPkg(p);
 }
 
@@ -2234,6 +2659,16 @@ function selectFocusPkg(p) {
 // 这个页面里始终有一个选中的东西，所以已经选中它时再点一下不变，没有「取消选中」。
 function selectFocusGroup(id) {
   if (focusGroup === id) return;
+  viewed.pkg = null; viewed.box = id;
+  // 选中的是中间这个模块本身：它对外的依赖全画出来，右栏还是这个模块的详情
+  if (id === 'mid') {
+    selectedPkg = null;
+    focusGroup = 'mid';
+    mode = 'focus';
+    render();
+    showGroup(currentGroup, false);
+    return;
+  }
   const { side, key } = parseBoxId(id);
   const g = key === OUTSIDE ? null : A.groups.find(x => x.path === key);
   if (key !== OUTSIDE && !g) return;
@@ -2244,19 +2679,62 @@ function selectFocusGroup(id) {
   if (g) showGroup(g, false); else showOutside(side);
 }
 
-// 从模块详情进来：看 mod 和另一个模块（或者外部依赖）之间是哪几个包在依赖。
-// 没有选中的包，右栏还是这个模块的详情。
-function goModuleFocus(mod, key, side) {
-  if (!mod) return;
-  currentGroup = mod;
-  selectedGroup = mod.path;
+// 进到一个模块自己的视图，选中的是中间这个模块本身（不选具体的包），图上画出它对外的全部依赖。
+// 架构图上双击一个模块、模块视图里双击一个上下游的框、右栏模块详情里的入口，都走这里。
+function goModule(g) {
+  if (!g) return;
+  currentGroup = g;
+  selectedGroup = g.path;
   expandedBoxes = new Set();
   selectedPkg = null;
-  focusGroup = boxId(side, key);
+  focusGroup = 'mid';
+  viewed.pkg = null; viewed.box = 'mid';
   mode = 'focus';
   render();
   fitFocus();
-  showGroup(mod, false);
+  showGroup(g, false);
+}
+
+// 右栏模块详情里的上游、下游模块行：只改图上的选中，不跳到别的图上。当前图上有这个模块的框就选中它；
+// 没有（它和当前模块没有直接依赖）就不动。要进它的视图，点行尾的箭头。
+function pickModuleRow(el) {
+  const key = el.dataset.key;
+  if (mode === 'focus') {
+    const id = boxId(el.dataset.side, key);
+    const sel = `.focus-group-svg[data-box="${CSS.escape(id)}"]`;
+    if (!document.querySelector(sel)) return;
+    selectedPkg = null;
+    focusGroup = id;
+    render();
+    markPanelSel();
+    ensureVisible(sel);
+    return;
+  }
+  // 架构图：每个模块都有框，选中它就行；右栏不动
+  if (!A.groups.some(g => g.path === key)) return;
+  selectedGroup = key;
+  render();
+  markPanelSel();
+}
+// 右栏不重绘的时候，图上选中的东西在右栏里也要看得出：对应的那一行加选中底色，其余行去掉
+function markPanelSel() {
+  const selPkg = mode === 'focus' ? selectedPkg : null;
+  const selKey = mode === 'arch' ? selectedGroup : (focusGroup && focusGroup !== 'mid' ? parseBoxId(focusGroup).key : null);
+  panel.querySelectorAll('.row[data-pkg]').forEach(r => r.classList.toggle('sel', !!selPkg && r.dataset.pkg === selPkg));
+  panel.querySelectorAll('.grp-link').forEach(r => r.classList.toggle('sel', !!selKey && r.dataset.key === selKey));
+}
+
+// 右栏点过来时，图上选中的东西可能在画面外（列很长）：只平移、不缩放，把它挪进画面。已经在画面里就一点不动
+function ensureVisible(sel) {
+  const els = [...document.querySelectorAll(sel)];
+  if (!els.length) return;
+  const st = stage.getBoundingClientRect();
+  const inView = els.some(el => { const r = el.getBoundingClientRect(); return r.top >= st.top + 40 && r.bottom <= st.bottom - 8; });
+  if (inView) return;
+  const r = els[0].getBoundingClientRect();
+  if (r.top < st.top + 40) view.y += st.top + 60 - r.top;
+  else view.y -= r.bottom + 20 - st.bottom;
+  applyView();
 }
 
 // 选中的是「(外部)」框：它不是模块，没有详情可展示，就列出这些外部包，点了可以看包的详情。
@@ -2270,15 +2748,16 @@ function showOutside(side) {
   let inner = '';
   arr.forEach(x => {
     const c = pkgChanged(x);
-    inner += `<div class="row pkg-pick${x === selectedPkg ? ' sel' : ''}" data-pkg="${esc(x)}" title="${esc(x)}"><span class="mark${c ? ' mod' : ''}">${c ? '●' : '·'}</span><span class="kind pkg">包</span><span class="name">${esc(rel(x))}</span>${c ? badgeHTML(x) : ''}</div>`;
+    inner += `<div class="row pkg-pick${x === selectedPkg ? ' sel' : ''}" data-pkg="${esc(x)}" title="${esc(x)}"><span class="mark${c ? ' mod' : ''}">${c ? '●' : '·'}</span><span class="kind pkg">包</span><span class="name">${escPath(rel(x))}</span>${c ? badgeHTML(x) : ''}</div>`;
   });
-  panel.innerHTML = `<div class="kicker out">外部依赖</div><div class="pkg-title">${esc(currentGroup.path)}</div><div class="pkg-name">外部依赖</div>` +
-    `<div class="counts">仓库之外、被本模块引用的包，共 ${arr.length} 个</div>` + blk(`仓库之外 · ${arr.length} 个`, inner, false, 'pkg', 'outside:pkgs');
+  panel.innerHTML = panelHead('out', '外部依赖', currentGroup.path, `仓库之外、被本模块引用的包，共 ${arr.length} 个`) +
+    blk(`仓库之外`, `${arr.length} 个`, inner, false, 'pkg', 'outside:pkgs');
   markActive();
 }
 
 // 模块视图只按宽度适配，不按高度：模块一长，整张缩下去字就看不清了，上下滚动更合适。
-// 进入时把选中的那个包竖向居中，没有选中的包就从头顶开始看。
+// 进入时把选中的那个包竖向居中；刚进来选中的是整个模块，就把当前模块框竖向居中。
+// 中间这一列是按最高的一列居中的，两侧的框一多它就在画面很靠下的地方，从头顶开始看要滚很久。
 function fitFocus() {
   const r = stage.getBoundingClientRect();
   if (!r.width || !r.height) return;
@@ -2288,10 +2767,12 @@ function fitFocus() {
   view.k = k;
   view.x = (r.width - width * k) / 2;
   const sel = selectedPkg && (focusLayout || []).find(x => x.pkg === selectedPkg);
-  view.y = sel ? r.height / 2 - (sel.y + sel.h / 2) * k : 16;
+  const center = sel ? sel.y + sel.h / 2
+    : (focusGroup === 'mid' && focusMid ? focusMid.y + focusMid.h / 2 : null);
+  view.y = center !== null ? r.height / 2 - center * k : 16;
   // 图差不多放得下时，别让顶上的面包屑、状态行和三列的标题被顶出画面，把它们钉在看得见的位置。
   // 图很长时就以选中的包居中为准，那种情况指望标题没有意义，上下滚动看。
-  if (height * k <= r.height + 160) view.y = Math.max(view.y, 8 - 44 * k);
+  if (height * k <= r.height + 160) view.y = Math.max(view.y, 8 - 56 * k);
   applyView();
 }
 
@@ -2317,6 +2798,12 @@ const hoverPkg = p => setHoverEls(pkgEls(p));
 const hoverGraph = ev => {
   if (mode !== 'focus') return;
   const line = ev.target.closest('.dep-svg');
+  if (line && line.classList.contains('modlink')) {
+    // 模块之间的汇总线：亮它自己和它连的两个框（data-from 是发起依赖的，data-to 是被依赖的）
+    const ends = ['data-from', 'data-to'].map(k => gBoxes.querySelector(`.focus-group-svg[data-box="${CSS.escape(dataOf(line, k))}"]`));
+    setHoverEls([line, ...new Set(ends.filter(Boolean))]);
+    return;
+  }
   if (line) {
     // 只有亮着的线才响应悬停：暗的线太多，一碰就亮反而分不清。暗的线在样式里已经不接收鼠标
     if (!line.classList.contains('on')) { setHoverEls([]); return; }
@@ -2336,9 +2823,7 @@ panel.addEventListener('mouseover', ev => {
 });
 panel.addEventListener('mouseleave', () => setHoverEls([]));
 
-showEmpty('点击一个模块看详情');
-render();
-fit();
+openFromURL();
 window.addEventListener('resize', () => { if (mode === 'focus') fitFocus(); else fit(); });
 </script>
 </body>
