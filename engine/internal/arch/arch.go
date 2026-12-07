@@ -120,6 +120,19 @@ func Build(g *schema.Graph, bandCount int) *Architecture {
 	for _, p := range pkgs {
 		paths[groupKeyOf(p.Group)] = append(paths[groupKeyOf(p.Group)], p)
 	}
+	// 只有一个包的组，键和名字直接用包自己的路径。groupKeyOf 只取前两段，
+	// plugins/internal/treelang 会变成 plugins/internal，图上显示的是「internal」，包名 treelang 反而看不见了。
+	// 单包组叫包名，也和后面拆分出来的单包组（internal/app/session）一个规矩
+	for k, list := range paths {
+		if len(list) != 1 {
+			continue
+		}
+		full := strings.Join(list[0].Group, "/")
+		if full != "" && full != k {
+			paths[full] = list
+			delete(paths, k)
+		}
+	}
 
 	groups := make([]Group, 0, len(paths))
 	for path, list := range paths {
