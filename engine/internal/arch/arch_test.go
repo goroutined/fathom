@@ -196,6 +196,147 @@ func TestCustomGroupOrigins(t *testing.T) {
 	}
 }
 
+// 对照用的分层规则（从入口往下数）：入口都在最上面，不管它往下依赖多深；
+// 既没有上游也没有下游的包不算入口，放到最底下。
+func TestLayerFromEntryPutsEntriesOnTop(t *testing.T) {
+	g := &schema.Graph{Nodes: []schema.Node{
+		pkg("m/e1", "e1"), pkg("m/a", "a"), pkg("m/b", "b"), pkg("m/e2", "e2"), pkg("m/c", "c"), pkg("m/x", "x"),
+	}, Edges: []schema.Edge{imp("m/e1", "m/a"), imp("m/a", "m/b"), imp("m/e2", "m/c")}}
+
+	// 默认规则：e1 往下依赖两层，在最上面；e2 只往下依赖一层，被排到了第二层
+	base := Build(g, 1, nil)
+	if findGroup(base, "e1").Band != 0 || findGroup(base, "e2").Band != 1 {
+		t.Fatalf("默认规则下 e1 应该在第 0 层、e2 在第 1 层，实际第 %d、%d 层", findGroup(base, "e1").Band, findGroup(base, "e2").Band)
+	}
+	// 试验规则：两个入口并列在最上面；a、c 在第二层；b 在第三层；孤立的 x 在最底下
+	entry := BuildWith(g, 1, nil, LayerFromEntry)
+	for name, band := range map[string]int{"e1": 0, "e2": 0, "a": 1, "c": 1, "b": 2, "x": 3} {
+		if got := findGroup(entry, name).Band; got != band {
+			t.Errorf("%s 应该在第 %d 层，实际第 %d 层", name, band, got)
+		}
+	}
+}
+
+// 从入口往下数时不按层拆：一个模块里的包散在好几层也还是一个框，整个框沉到它被用到的最深处，
+// 用它的模块就都在它上面。默认规则下同一个模块因为包的依赖深度不同，会被按层拆成三片。
+func TestLayerFromEntryKeepsModuleWholeAndSinksIt(t *testing.T) {
+	g := &schema.Graph{Nodes: []schema.Node{
+		pkg("m/e", "e"), pkg("m/mid", "mid"), pkg("m/n", "n"), pkg("m/o", "o"),
+		pkg("m/tool/x/p", "tool", "x", "p"), pkg("m/tool/x/q", "tool", "x", "q"), pkg("m/tool/x/r", "tool", "x", "r"),
+	}, Edges: []schema.Edge{
+		imp("m/e", "m/tool/x/p"), imp("m/e", "m/mid"), imp("m/mid", "m/tool/x/q"), imp("m/mid", "m/n"),
+		imp("m/tool/x/q", "m/n"), imp("m/n", "m/o"), imp("m/o", "m/tool/x/r"),
+	}}
+
+	base := Build(g, 1, nil)
+	if findGroup(base, "tool/x") != nil || findGroup(base, "tool/x/q") == nil {
+		t.Fatalf("默认规则下 tool/x 的包依赖深度不同（0、1、3），应该被按层拆开，现有的组：%v", paths(base))
+	}
+
+	entry := BuildWith(g, 1, nil, LayerFromEntry)
+	// 不按层拆：p 和 r 还在一个框里。q 依赖 n，而整个框排在 n 的下面，箭头会是往上指的，
+	// 所以 q 被单独拆了出去（见 splitUpward），落在 n 的同一层
+	g2 := findGroup(entry, "tool/x")
+	if g2 == nil || len(g2.Packages) != 2 || findGroup(entry, "tool/x/q") == nil {
+		t.Fatalf("tool/x 应该剩 p、r 两个包，q 单独一组，现有的组：%v", paths(entry))
+	}
+	// p 被入口直接用到，r 只在最深的那条链上被用到：框跟着最深的那个走，落在 o 的下面。
+	// q 拆出去以后自己占了一层（第 2 层，和 n 同层），所以一共 6 层
+	if g2.Band != 5 || findGroup(entry, "e").Band != 0 || findGroup(entry, "o").Band != 4 || findGroup(entry, "tool/x/q").Band != 2 {
+		t.Fatalf("tool/x 应该沉到第 5 层（在 o 的下面），q 在第 2 层，入口在第 0 层，o 在第 4 层；实际 tool/x 第 %d 层、q 第 %d 层、e 第 %d 层、o 第 %d 层",
+			g2.Band, findGroup(entry, "tool/x/q").Band, findGroup(entry, "e").Band, findGroup(entry, "o").Band)
+	}
+	assertNoUpward(t, entry)
+	// 每个包自己的层号照旧给页面：层号越大越靠近入口，模块视图靠它排组内的上下
+	for p, want := range map[string]int{"m/tool/x/r": 0, "m/tool/x/q": 3, "m/tool/x/p": 4, "m/e": 5} {
+		if got := entry.PkgLayer[p]; got != want {
+			t.Errorf("%s 的层号应该是 %d，实际 %d", p, want, got)
+		}
+	}
+}
+
+// 单向的反向依赖也要拆：模块 a 整体排在 b 的下面（a 里的 a1 被用得很深），a 里的 a2 却依赖 b。
+// 互相依赖的那条规则管不到这种只有一边依赖的，所以单独有一步：把 a2 从 a 里拆出来，它被用的深度比 b 浅，落在 b 的上面。
+func TestLayerFromEntrySplitsPackagesThatPointUpward(t *testing.T) {
+	g := &schema.Graph{Nodes: []schema.Node{
+		pkg("m/e", "e"), pkg("m/m1", "m1"), pkg("m/m2", "m2"), pkg("m/m3", "m3"),
+		pkg("m/a/x/a1", "a", "x", "a1"), pkg("m/a/x/a2", "a", "x", "a2"), pkg("m/b/b1", "b"),
+	}, Edges: []schema.Edge{
+		imp("m/e", "m/m1"), imp("m/m1", "m/m2"), imp("m/m2", "m/m3"), imp("m/m3", "m/a/x/a1"),
+		imp("m/e", "m/a/x/a2"), imp("m/a/x/a2", "m/b/b1"),
+	}}
+	entry := BuildWith(g, 1, nil, LayerFromEntry)
+	// a1 被用得最深，a 这个框沉到最底下；a2 依赖 b，拆出去以后落在 b 的上面
+	if a := findGroup(entry, "a/x"); a == nil || len(a.Packages) != 1 || a.Packages[0] != "m/a/x/a1" || a.Band != 4 {
+		t.Fatalf("a/x 应该只剩 a1、在第 4 层，实际 %+v", a)
+	}
+	if a2 := findGroup(entry, "a/x/a2"); a2 == nil || a2.Band != 1 {
+		t.Fatalf("a2 应该被拆成 a/x/a2、在第 1 层，现有的组：%v", paths(entry))
+	}
+	if b := findGroup(entry, "b"); b.Band != 2 {
+		t.Fatalf("b 应该在第 2 层，实际第 %d 层", b.Band)
+	}
+	assertNoUpward(t, entry)
+}
+
+// assertNoUpward 断言没有往上指的模块级依赖：每条边的箭头都从上面的层指向下面的层，或者同层。
+func assertNoUpward(t *testing.T, a *Architecture) {
+	t.Helper()
+	band := make(map[string]int, len(a.Groups))
+	for _, g := range a.Groups {
+		band[g.Path] = g.Band
+	}
+	for _, e := range a.Edges {
+		if band[e.From] > band[e.To] {
+			t.Errorf("%s（第 %d 层）-> %s（第 %d 层）是往上指的", e.From, band[e.From], e.To, band[e.To])
+		}
+	}
+}
+
+// 拆出来的单包组叫包自己的路径，不丢中间的目录：internal/app/turnadapter/tool 不能被叫成 internal/app/tool。
+// 图：app 里的 turnadapter/tool 依赖 lib/dep，lib/dep 又依赖 app 里的另一个包，两个模块互引，tool 被单独拆出来。
+func TestSplitSinglePackagePieceKeepsMiddleDirs(t *testing.T) {
+	a := Build(&schema.Graph{Nodes: []schema.Node{
+		pkg("m/internal/app/aaa", "internal", "app", "aaa"),
+		pkg("m/internal/app/turnadapter/tool", "internal", "app", "turnadapter", "tool"),
+		pkg("m/internal/lib/dep", "internal", "lib", "dep"),
+	}, Edges: []schema.Edge{
+		imp("m/internal/app/turnadapter/tool", "m/internal/lib/dep"),
+		imp("m/internal/lib/dep", "m/internal/app/aaa"),
+	}}, 1, nil)
+	g := findGroup(a, "internal/app/turnadapter/tool")
+	if g == nil || len(g.Packages) != 1 || g.Display != "internal/app/turnadapter/tool" || g.Name != "tool" {
+		t.Fatalf("拆出来的单包组应该叫 internal/app/turnadapter/tool、短名 tool，现有的组：%v", paths(a))
+	}
+	if findGroup(a, "internal/app/tool") != nil {
+		t.Fatalf("不该再有丢了中间目录的名字 internal/app/tool")
+	}
+}
+
+// 单包的片用包自己的路径，但这个路径可能已经被父模块用了：internal/app 目录自己那个包就叫 internal/app。
+// 撞了要退回「父模块的路径 / 包名」，两个模块不能是同一个路径，不然依赖归谁就乱了。
+func TestSplitSinglePackagePieceDoesNotStealParentPath(t *testing.T) {
+	a := Build(&schema.Graph{Nodes: []schema.Node{
+		pkg("m/internal/app", "internal", "app"),
+		pkg("m/internal/app/turnadapter/tool", "internal", "app", "turnadapter", "tool"),
+		pkg("m/internal/lib/dep", "internal", "lib", "dep"),
+	}, Edges: []schema.Edge{
+		imp("m/internal/app", "m/internal/lib/dep"),
+		imp("m/internal/lib/dep", "m/internal/app/turnadapter/tool"),
+	}}, 1, nil)
+	seen := make(map[string]bool)
+	for _, g := range a.Groups {
+		if seen[g.Path] {
+			t.Fatalf("两个模块是同一个路径 %s：%v", g.Path, paths(a))
+		}
+		seen[g.Path] = true
+	}
+	// 目录自己的包被拆了出去，路径只能退回 internal/app/app；原来的模块还叫 internal/app
+	if findGroup(a, "internal/app") == nil || findGroup(a, "internal/app/app") == nil {
+		t.Fatalf("应该有 internal/app 和 internal/app/app 两个模块，现有的组：%v", paths(a))
+	}
+}
+
 func paths(a *Architecture) []string {
 	out := make([]string, 0, len(a.Groups))
 	for _, g := range a.Groups {

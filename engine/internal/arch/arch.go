@@ -75,11 +75,30 @@ type Architecture struct {
 	Package map[string]int `json:"-"` // 包路径 -> 层号
 	// Splits 是每个自定义分组套用之后的状态，包括一个包都没生效、没进图的那些。
 	Splits []SplitState `json:"splits,omitempty"`
+	// PkgLayer 是每个包的层号，数值越大越靠近入口。模块视图的中间一列按它给包分层、画组内的上下游：
+	// 一个模块只有一个框，但它的包可能散在好几层，那个框放在哪是另一回事（见 anchor）。
+	PkgLayer map[string]int `json:"pkgLayers,omitempty"`
 }
 
+// LayerMode 是分层规则：层号按什么数。
+type LayerMode string
+
+const (
+	// LayerFromBase 是默认规则：不依赖别人的包在最底下，其余按「往下依赖多深」往上排。
+	LayerFromBase LayerMode = ""
+	// LayerFromEntry 反过来数：没有上游的包在最上面，其余按「往上被依赖多深」往下排。
+	// 这是拿来对照的试验规则，默认不用；看过效果再决定要不要换。见 fromEntry。
+	LayerFromEntry LayerMode = "entry"
+)
+
 // Build 从图里推导架构。bandCount 是把多少层压成多少条带。
-// splits 是人在标注文件里定的自定义分组，没有就传 nil。
+// splits 是人在标注文件里定的自定义分组，没有就传 nil。分层规则用默认的。
 func Build(g *schema.Graph, bandCount int, splits []Split) *Architecture {
+	return BuildWith(g, bandCount, splits, LayerFromBase)
+}
+
+// BuildWith 和 Build 一样，只是可以指定分层规则。
+func BuildWith(g *schema.Graph, bandCount int, splits []Split, mode LayerMode) *Architecture {
 	if bandCount < 1 {
 		bandCount = 1
 	}
@@ -121,6 +140,9 @@ func Build(g *schema.Graph, bandCount int, splits []Split) *Architecture {
 	layer := make(map[string]int, len(pkgs))
 	for _, p := range pkgs {
 		computeLayer(p.Pkg, deps, layer)
+	}
+	if mode == LayerFromEntry {
+		layer = fromEntry(pkgs, deps)
 	}
 
 	paths := make(map[string][]schema.Node, len(pkgs))
@@ -167,9 +189,10 @@ func Build(g *schema.Graph, bandCount int, splits []Split) *Architecture {
 	groups = mergeSingletons(groups, layer)
 	var splitStates []SplitState
 	groups, splitStates = carveSplits(groups, splits, byPath, layer)
-	groups = splitWideGroups(groups, layer)
-	groups = splitReverseDeps(groups, deps, layer)
-	groups = renumberSynthetic(groups)
+	groups = splitWideGroups(groups, layer, mode)
+	groups = splitReverseDeps(groups, deps, layer, byPath)
+	groups = splitUpward(groups, deps, layer, mode, byPath)
+	groups = renumberSynthetic(groups, mode, byPath)
 
 	// 拆出来的组是从父组复制来的，被依赖数和依赖数还是父组总数的副本；
 	// 按组里实际的包重算一遍，不然每一片显示的都是整个父组的数。
@@ -185,13 +208,13 @@ func Build(g *schema.Graph, bandCount int, splits []Split) *Architecture {
 	splitStates = withOrigins(splitStates, groups, byPath)
 
 	sort.Slice(groups, func(i, j int) bool {
-		if groups[i].Median != groups[j].Median {
-			return groups[i].Median < groups[j].Median
+		if ai, aj := anchor(groups[i], mode), anchor(groups[j], mode); ai != aj {
+			return ai < aj
 		}
 		return groups[i].Path < groups[j].Path
 	})
 
-	assignBands(groups)
+	assignBands(groups, mode)
 
 	maxBand := 0
 	for _, g := range groups {
@@ -229,13 +252,14 @@ func Build(g *schema.Graph, bandCount int, splits []Split) *Architecture {
 	}
 
 	return &Architecture{
-		Bands:   bands,
-		Groups:  groups,
-		Edges:   groupEdges(groups, deps),
-		Hubs:    hubs,
-		Cycles:  findCycles(pkgs, deps),
-		Package: layer,
-		Splits:  splitStates,
+		Bands:    bands,
+		Groups:   groups,
+		Edges:    groupEdges(groups, deps),
+		Hubs:     hubs,
+		Cycles:   findCycles(pkgs, deps),
+		Package:  layer,
+		PkgLayer: layer,
+		Splits:   splitStates,
 	}
 }
 
@@ -445,6 +469,54 @@ func groupEdges(groups []Group, deps map[string][]string) []Edge {
 	return out
 }
 
+// fromEntry 是对照用的分层规则：从入口往下数。
+//
+// 默认规则里一个包的层号是「往下依赖多深」，所以入口排在哪里取决于它的依赖链有多长：
+// 依赖得浅的入口会被排到中间去。这里换成「往上被依赖多深」：没有上游的包高度是 0，其余是 1 加上依赖它的那些包里最高的。
+// 两个入口不管依赖多深，都在最上面。
+//
+// 输出沿用原来的约定：数值越大越靠近入口（这里是 maxH 减去高度）。
+// 既没有上游也没有下游的包不算入口，它们和图上其他部分没有依赖关系，放到最底下（-1）。
+func fromEntry(pkgs []schema.Node, deps map[string][]string) map[string]int {
+	rev := make(map[string][]string)
+	for from, list := range deps {
+		for _, to := range list {
+			rev[to] = append(rev[to], from)
+		}
+	}
+	height := make(map[string]int, len(pkgs))
+	var calc func(string) int
+	calc = func(p string) int {
+		if v, ok := height[p]; ok {
+			return v
+		}
+		height[p] = 0
+		m := 0
+		for _, u := range rev[p] {
+			if v := calc(u) + 1; v > m {
+				m = v
+			}
+		}
+		height[p] = m
+		return m
+	}
+	maxH := 0
+	for _, p := range pkgs {
+		if v := calc(p.Pkg); v > maxH {
+			maxH = v
+		}
+	}
+	out := make(map[string]int, len(pkgs))
+	for _, p := range pkgs {
+		v := maxH - height[p.Pkg]
+		if len(deps[p.Pkg]) == 0 && len(rev[p.Pkg]) == 0 {
+			v = -1
+		}
+		out[p.Pkg] = v
+	}
+	return out
+}
+
 // computeLayer 算一个包的层号。有环时退化成 0，不会死循环。
 func computeLayer(p string, deps map[string][]string, layer map[string]int) int {
 	if l, ok := layer[p]; ok {
@@ -531,8 +603,16 @@ const spanThreshold = 2
 // 不限包数。之前有个「只拆包少的组」的门槛，但那会让大组里的异质包被藏起来，
 // 违反了「有互引就拆」的原则。包多只是拆出来的组多，不是不拆的理由。
 // 自定义分组不拆：它的包是人指定的，跨多少层都是人的决定，图上照实画。
-func splitWideGroups(groups []Group, layer map[string]int) []Group {
+//
+// 这条规则只属于默认规则。它的前提是「同一个目录的包落在不同层，说明职责混在一起」，
+// 这在「往下依赖多深」的数法下成立。从入口往下数时，层号是被用的深度，一个公共模块被各个深度的代码
+// 用到是常态，散在很多层不代表职责混杂：按层拆只会把 domain、shared 这样的基础模块拆成六七片。
+// 那个数法下不拆，模块整个沉到被用到的最深处（见 anchor），组里的上下关系到模块视图里去看。
+func splitWideGroups(groups []Group, layer map[string]int, mode LayerMode) []Group {
 	out := make([]Group, 0, len(groups)+4)
+	if mode == LayerFromEntry {
+		return append(out, groups...)
+	}
 	for _, g := range groups {
 		if g.Manual || g.Max-g.Min <= spanThreshold {
 			out = append(out, g)
@@ -569,7 +649,7 @@ func splitWideGroups(groups []Group, layer map[string]int) []Group {
 // 两边都拆开之后，边就变成 tool#1 → app#1 → tool#2，方向全程一致。
 //
 // 拆出来的组按「父组#序号」命名。有标注再换成人话。
-func splitReverseDeps(groups []Group, deps map[string][]string, layer map[string]int) []Group {
+func splitReverseDeps(groups []Group, deps map[string][]string, layer map[string]int, byPath map[string]schema.Node) []Group {
 	type pair struct{ a, b string }
 
 	// 多轮迭代。拆完一轮可能冒出新的互引对（tool#1 → app 仍然向上），
@@ -615,15 +695,115 @@ func splitReverseDeps(groups []Group, deps map[string][]string, layer map[string
 		}
 
 		for _, pr := range pairs {
-			groups = extractImporters(groups, pr.a, pr.b, deps, layer)
-			groups = extractImporters(groups, pr.b, pr.a, deps, layer)
+			groups = extractImporters(groups, pr.a, pr.b, deps, layer, byPath)
+			groups = extractImporters(groups, pr.b, pr.a, deps, layer, byPath)
 		}
 	}
 	return groups
 }
 
+// splitUpward 处理单向的反向依赖：模块 A 整体排在模块 B 的下面，A 里却有包依赖 B，模块级别的箭头就是往上指的。
+//
+// splitReverseDeps 只管互相依赖的模块对。只有一边依赖的另一边时它不管，图上就留下红色的反向依赖。
+// 做法和它一样：把 A 里依赖 B 的包拆出来单独成组，新组按自己的层落下来，排在 B 的上面，箭头变成往下指。
+//
+// 拆之前先算拆了有没有用：新组必须排在 B 的上面。排不上去的不拆（比如 B 是人定的自定义分组，
+// 跨了很多层、整体放在很上面，A 里依赖它的包怎么拆都还在它下面），记下来不再试。
+// 拆到没有往上指的为止，上限只是防死循环的保险。
+func splitUpward(groups []Group, deps map[string][]string, layer map[string]int, mode LayerMode, byPath map[string]schema.Node) []Group {
+	const maxIter = 12
+	unfixable := make(map[string]bool)
+	for iter := 0; iter < maxIter; iter++ {
+		owner := make(map[string]string)
+		pkgsOf := make(map[string][]string, len(groups))
+		pos := make(map[string]int, len(groups))
+		manual := make(map[string]bool, len(groups))
+		for _, g := range groups {
+			for _, p := range g.Packages {
+				owner[p] = g.Path
+			}
+			pkgsOf[g.Path] = g.Packages
+			pos[g.Path] = anchor(g, mode)
+			manual[g.Path] = g.Manual
+		}
+		// 依赖了 h 这个模块的包
+		toGroup := func(p, h string) bool {
+			for _, q := range deps[p] {
+				if owner[q] == h {
+					return true
+				}
+			}
+			return false
+		}
+		// 找一条往上指、又拆得顺的边：g 依赖 h，g 却排在 h 的下面（层号小）。自定义分组是人定的，不拆
+		seen := make(map[string]bool)
+		var done bool
+	search:
+		for _, g := range groups {
+			if manual[g.Path] {
+				continue
+			}
+			for _, p := range g.Packages {
+				for _, q := range deps[p] {
+					h := owner[q]
+					if h == "" || h == g.Path {
+						continue
+					}
+					key := g.Path + "|" + h
+					if seen[key] || unfixable[key] {
+						continue
+					}
+					seen[key] = true
+					if pos[g.Path] >= pos[h] {
+						continue
+					}
+					var moved []string
+					for _, x := range g.Packages {
+						if toGroup(x, h) {
+							moved = append(moved, x)
+						}
+					}
+					// 全都依赖就没有「剩下的」可留；新组排不到 h 的上面，拆了也还是往上指
+					if len(moved) == 0 || len(moved) == len(g.Packages) || anchorOf(moved, layer, mode) <= pos[h] {
+						unfixable[key] = true
+						continue
+					}
+					groups = extractImporters(groups, g.Path, h, deps, layer, byPath)
+					done = true
+					break search
+				}
+			}
+		}
+		if !done {
+			return groups
+		}
+	}
+	return groups
+}
+
+// anchorOf 算一组包要是单独成模块会排在哪一层，口径和 anchor 一致。
+func anchorOf(pkgs []string, layer map[string]int, mode LayerMode) int {
+	if mode == LayerFromEntry {
+		min, _ := layerRange(pkgs, layer)
+		return min
+	}
+	return medianOf(pkgs, layer)
+}
+
+// piecePath 是一个被单独拆出来的包在图上的路径：就是它自己的路径（去掉主模块前缀，由插件给的分组路径拼成）。
+//
+// 以前是「父模块的路径 / 包名」，中间的目录被丢掉：internal/app/turnadapter/tool 会被叫成 internal/app/tool，
+// 和目录上的单包组「用包自己的路径」不是一个写法，看图的人也找不到它在仓库的哪里。
+// 插件没给分组路径的（理论上只有外部包，不会被拆出来）退回到老的写法。
+func piecePath(n schema.Node, root string) string {
+	if len(n.Group) > 0 {
+		return strings.Join(n.Group, "/")
+	}
+	return root + "/" + lastSegment(n.Pkg)
+}
+
 // extractImporters 把 src 组里「依赖 target 组」的包拆成一个新组。
-func extractImporters(groups []Group, src, target string, deps map[string][]string, layer map[string]int) []Group {
+func extractImporters(groups []Group, src, target string, deps map[string][]string, layer map[string]int, byPath map[string]schema.Node) []Group {
 	// 自定义分组是人定的，自动拆分不动它。对面的组照拆：依赖它的那些包层号比兄弟高，留在一起会把整组拉高
 	for _, g := range groups {
 		if g.Path == src {
@@ -686,8 +866,8 @@ func extractImporters(groups []Group, src, target string, deps map[string][]stri
 	}
 	display := root + "#" + strconv.Itoa(n)
 	if len(move) == 1 {
-		// 只有一个包就直接叫包名，比「#3」好认
-		display = root + "/" + lastSegment(move[0])
+		// 只有一个包就直接叫包自己的路径，比「#3」好认
+		display = piecePath(byPath[move[0]], root)
 	}
 
 	out := make([]Group, 0, len(groups)+1)
@@ -720,7 +900,7 @@ func extractImporters(groups []Group, src, target string, deps map[string][]stri
 //
 // 拆分是按发现顺序编号的，会出现「#1 在第 4 层、#2 在第 1 层」这种乱序。
 // 按层号重排之后，#1 永远在 #2 下面，名字和位置一致。
-func renumberSynthetic(groups []Group) []Group {
+func renumberSynthetic(groups []Group, mode LayerMode, byPath map[string]schema.Node) []Group {
 	type item struct{ idx, layer int }
 	byRoot := map[string][]item{}
 	for i, g := range groups {
@@ -733,7 +913,7 @@ func renumberSynthetic(groups []Group) []Group {
 		} else if j := strings.LastIndexByte(g.Path, '/'); j >= 0 {
 			root = g.Path[:j]
 		}
-		byRoot[root] = append(byRoot[root], item{idx: i, layer: g.Median})
+		byRoot[root] = append(byRoot[root], item{idx: i, layer: anchor(g, mode)})
 	}
 
 	for root, items := range byRoot {
@@ -744,19 +924,47 @@ func renumberSynthetic(groups []Group) []Group {
 			return items[a].idx < items[b].idx
 		})
 		// 只有拆成多包的组才占编号，单包用包名，不然会出现 #1 #3 #5 这种空档
+		// 先给多包的片编号，再处理单包的：单包的要用包自己的路径，得先知道哪些路径已经被占了
 		n := 0
+		type single struct {
+			idx  int
+			path string
+		}
+		var singles []single
 		for _, it := range items {
 			g := &groups[it.idx]
 			if len(g.Packages) == 1 {
-				g.Path = root + "/" + lastSegment(g.Packages[0])
-				g.Display = g.Path
-				g.Name = lastSegment(g.Packages[0])
+				singles = append(singles, single{it.idx, piecePath(byPath[g.Packages[0]], root)})
 				continue
 			}
 			n++
 			g.Path = root + "#" + strconv.Itoa(n)
 			g.Display = g.Path
 			g.Name = g.Display
+		}
+		// 单包的片叫包自己的路径。这个路径可能已经被别的模块用了：internal/app 目录自己那个包的路径
+		// 就是 internal/app，和装着它那些子目录包的模块同名。两个模块同一个路径，依赖归谁就乱了。
+		// 撞了就退回「父模块的路径 / 包名」（internal/app/app），再撞就在后面加一撇，保证唯一
+		if len(singles) == 0 {
+			continue
+		}
+		used := make(map[string]bool, len(groups))
+		for _, g := range groups {
+			used[g.Path] = true
+		}
+		for _, sg := range singles {
+			g := &groups[sg.idx]
+			path := sg.path
+			if used[path] {
+				path = root + "/" + lastSegment(g.Packages[0])
+			}
+			for used[path] {
+				path += "'"
+			}
+			used[path] = true
+			g.Path = path
+			g.Display = path
+			g.Name = lastSegment(g.Packages[0])
 		}
 	}
 	return groups
@@ -817,17 +1025,30 @@ func medianLayer(list []schema.Node, layer map[string]int) int {
 	return ls[len(ls)/2]
 }
 
+// anchor 是一个模块「放在哪一层」的依据：默认规则取中位层。
+//
+// 从入口往下数的规则取最小值，也就是它的包被用到的最深处（这个规则下数值越小离入口越远）。
+// 模块里的包散在很多层是这个规则的常态（一个公共模块会被各个深度的代码用到），又只有一个框，
+// 所以要选一个让线最顺的位置：沉到最深处，用它的那些模块就都在它上面，线都往下指。
+// 实测放在最深处往上指的线有 2 条，放中位层 11 条，放最靠近入口的那层 35 条。
+func anchor(g Group, mode LayerMode) int {
+	if mode == LayerFromEntry {
+		return g.Min
+	}
+	return g.Median
+}
+
 // assignBands 让带号等于层号。
 //
 // 之前是按组数等分，结果会把相邻的层压进同一条带，于是出现
 // 「cmd/server 和 internal/server 同层互相引用」这种假象——
 // 它们其实差一层，只是被压到一起了。带号跟层号走，上下关系才是真的。
-func assignBands(groups []Group) {
+func assignBands(groups []Group, mode LayerMode) {
 	// 带号跟层号走，但中间的空层要压掉。
 	// 不压的话 12 层里有 5 层是空的，图会被拉得很长。
 	seen := map[int]bool{}
 	for _, g := range groups {
-		seen[g.Median] = true
+		seen[anchor(g, mode)] = true
 	}
 	layers := make([]int, 0, len(seen))
 	for l := range seen {
@@ -843,7 +1064,7 @@ func assignBands(groups []Group) {
 		remap[l] = len(layers) - 1 - i
 	}
 	for i := range groups {
-		groups[i].Band = remap[groups[i].Median]
+		groups[i].Band = remap[anchor(groups[i], mode)]
 	}
 }
 

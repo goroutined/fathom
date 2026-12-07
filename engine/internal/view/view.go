@@ -112,6 +112,9 @@ type Params struct {
 	Repo   string `json:"repo"`
 	Base   string `json:"base"`
 	Target string `json:"target"`
+	// LayerMode 是地址里的分层规则（layers 参数）：空是从基础往上数，entry 是从入口往下数（试验）。
+	// 页头的下拉靠它回显，页内跳转、换架构图时也靠它带着走。
+	LayerMode string `json:"layers,omitempty"`
 }
 
 // CacheInfo 告诉用户缓存放在哪、有多大。缓存是用户磁盘上的东西，不能藏着。
@@ -135,6 +138,8 @@ type Options struct {
 	Repos        []RepoEntry // 最近打开的仓库
 	Refs         []RefEntry  // 基线候选
 	Cache        CacheInfo
+	// LayerMode 是分层规则，空是默认的（从基础往上数）。
+	LayerMode arch.LayerMode
 }
 
 // Data 是嵌进页面的数据。
@@ -165,8 +170,6 @@ type Data struct {
 
 // Project 把整张图压成视图需要的那部分。
 func Project(repo string, g *schema.Graph, r *diff.Result, bandCount int, opt Options) *Data {
-	// 标注要先读：自定义分组参与分组计算，名字、职责、备注才是事后贴上去的
-	f, _ := annotate.Load(repo)
 	d := &Data{
 		Repo:          repo,
 		Module:        g.Module,
@@ -183,9 +186,8 @@ func Project(repo string, g *schema.Graph, r *diff.Result, bandCount int, opt Op
 		Repos:         opt.Repos,
 		Refs:          opt.Refs,
 		Cache:         opt.Cache,
-		Arch:          arch.Build(g, bandCount, splitsOf(f)),
+		Arch:          buildArch(repo, g, bandCount, opt.LayerMode),
 	}
-	applyFile(f, d.Arch)
 
 	// 文件归哪个包：先从「包 → 文件」的包含边反查
 	pkgOfFile := map[string]string{}
@@ -289,6 +291,29 @@ func ownerPkg(file string, dirs map[string]string) string {
 		}
 	}
 	return ""
+}
+
+// buildArch 算架构骨架：先读标注（自定义分组参与分组计算），算完再把名字和职责贴上去。
+// 页面、换图的接口、命令行用的都是这一个，三处看到的图一致。
+func buildArch(repo string, g *schema.Graph, bandCount int, mode arch.LayerMode) *arch.Architecture {
+	// 标注要先读：自定义分组参与分组计算，名字、职责、备注才是事后贴上去的
+	f, _ := annotate.Load(repo)
+	a := arch.BuildWith(g, bandCount, splitsOf(f), mode)
+	applyFile(f, a)
+	// 层名是按默认规则起的（「进程入口」在第 0 层），换成对照的试验规则后对不上，不套用。
+	// 自动拆出来的片（路径里带 # 的）同理：两种规则下切出来的片不是同一批包，名字套上去就是张冠李戴。
+	// 目录模块和自定义分组的名字照常生效，它们在哪种规则下都是同一批包
+	if mode != "" {
+		for i := range a.Bands {
+			a.Bands[i].Label = ""
+		}
+		for i := range a.Groups {
+			if !a.Groups[i].Manual && strings.Contains(a.Groups[i].Path, "#") {
+				a.Groups[i].Label, a.Groups[i].Role, a.Groups[i].Note = "", "", ""
+			}
+		}
+	}
+	return a
 }
 
 // splitsOf 把标注文件里的自定义分组转成引擎的输入，按名字排好序。

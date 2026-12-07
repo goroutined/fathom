@@ -37,9 +37,13 @@
     flex: none;
   }
   h1 { margin: 0 4px 0 0; font-size: 15px; font-weight: 700; letter-spacing: .2px; }
-  .summary { min-width: 0; padding: 2px 0; color: var(--muted); font-size: 14px; }
+  /* 空间不够时三样都让：面包屑让得最少（它是导航），摘要让得最多。让出来的部分用省略号截断，悬停能看全 */
+  .summary { flex: 0 6 auto; min-width: 0; padding: 2px 0; color: var(--muted); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   /* 页头第一行：仓库和对比。控件要够大够显眼：原来是 13 像素的小字和几乎看不出边框的下拉框 */
-  .head-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  /* 页头两行在宽屏上永远各是一行高。原来会换行：面包屑一长，同一行的图例和操作说明被挤到下一行，
+     页头变高，下面的图跟着缩、跟着跳。现在放不下时面包屑和下拉框在自己的位置里缩短（悬停能看全） */
+  .head-row { display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; }
+  .head-row > * { flex: none; }
   .hdr-btn {
     font: 600 13.5px/1.2 -apple-system, "PingFang SC", system-ui, sans-serif; color: #2c5f94;
     padding: 7px 12px; border: 1px solid #b7c2cf; border-radius: 6px; background: #fff; cursor: pointer;
@@ -48,6 +52,7 @@
   .hdr-sel {
     font: 14px/1.3 -apple-system, "PingFang SC", system-ui, sans-serif; color: var(--text);
     padding: 6px 10px; border: 1px solid #b7c2cf; border-radius: 6px; background: #fff; max-width: 420px; min-height: 34px;
+    flex: 0 1 auto; min-width: 0; text-overflow: ellipsis;
   }
   .hdr-sel:hover { border-color: #2c5f94; }
   .hdr-label { margin-left: 10px; font-weight: 600; font-size: 13.5px; color: var(--muted); }
@@ -106,7 +111,9 @@
   /* 面包屑做成一条带底色的导航条：最前面一个定位图标，能点的段是白底蓝字的块，当前页是深蓝色的块，
      一眼能看出这是一条路径、哪几段能点。原来就是一行字，混在旁边的说明里认不出来 */
   .crumb {
-    display: inline-flex; align-items: center; flex-wrap: wrap; gap: 3px; max-width: 100%;
+    display: inline-flex; align-items: center; gap: 3px;
+    /* 不换行；空间不够时自己缩短，能点的段先缩，当前页那段不缩 */
+    flex: 0 1 auto; min-width: 0; overflow: hidden;
     padding: 3px 6px 3px 9px; background: #f4f6f9; border: 1px solid #dfe5ec; border-radius: 8px;
     font-size: 14px; font-family: ui-monospace, "SF Mono", Menlo, monospace;
   }
@@ -114,13 +121,16 @@
   .crumb-item {
     color: #2c5f94; cursor: pointer; font-weight: 600;
     padding: 2px 9px; border-radius: 5px; background: #fff; border: 1px solid #c3d6ea;
-    max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    flex: 0 1 auto; max-width: 420px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
   .crumb-item:hover { background: #e3ecf7; border-color: #2c5f94; color: #1c4f86; }
-  .crumb-sep { color: #9aa5b1; margin: 0 2px; font-weight: 700; }
+  /* 当前段带着这一页选中的东西时可以点：点了取消选中 */
+  .crumb-cur.clickable { cursor: pointer; }
+  .crumb-cur.clickable:hover { background: #1c4f86; }
+  .crumb-sep { flex: none; color: #9aa5b1; margin: 0 2px; font-weight: 700; }
   .crumb-cur {
     color: #fff; font-weight: 700; padding: 2px 10px; border-radius: 5px; background: #2c5f94;
-    max-width: 520px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    flex: none; max-width: 520px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
   main { display: flex; flex: 1 1 auto; min-height: 0; }
   #stage { flex: 1; position: relative; overflow: hidden; cursor: grab; }
@@ -128,8 +138,14 @@
   #stage svg { display: block; width: 100%; height: 100%; }
   /* 图例和操作说明放在页头第二行的最右边，上下两行，信息集中在一处。
      原来操作说明浮在画布左下角、图例在页头右边，两处分开 */
-  .summary-row { display: flex; align-items: center; gap: 4px 18px; flex-wrap: wrap; margin-top: 8px; }
-  #help { margin-left: auto; display: flex; flex-direction: column; align-items: flex-end; gap: 2px; flex: none; font-size: 12.5px; color: var(--muted); }
+  .summary-row { display: flex; align-items: center; gap: 4px 18px; flex-wrap: nowrap; margin-top: 8px; }
+  /* 窗口窄到放不下时才允许换行（手机、很窄的分栏） */
+  @media (max-width: 1000px) {
+    .head-row, .summary-row { flex-wrap: wrap; }
+    .crumb { flex-wrap: wrap; overflow: visible; }
+    .summary, #help { flex: none; white-space: normal; overflow: visible; }
+  }
+  #help { margin-left: auto; display: flex; flex-direction: column; align-items: flex-end; gap: 2px; flex: 0 2 auto; min-width: 0; overflow: hidden; font-size: 12.5px; color: var(--muted); }
   #legend { display: inline-flex; align-items: center; white-space: nowrap; }
   body.viewing-code #legend { display: none; }
   #hint { white-space: nowrap; }
@@ -140,6 +156,7 @@
     display: inline-block; border: 1px solid var(--node-line); background: var(--node);
   }
   #legend i.changed { border-color: var(--changed-line); background: var(--changed); }
+  #legend i.far-line { border: none; border-top: 2px solid #d2dde6; border-radius: 0; height: 0; background: none; }
   #legend i.new { border-color: #b9cfe6; background: #e3ecf7; }
 
   #panelResize {
@@ -262,6 +279,12 @@
   .row.stale .name { color: var(--muted); }
   .rm.wide { align-self: auto; margin: 8px 0 4px; padding: 2px 10px; border-color: #e8b4ad; background: #fff; }
   .phead-go.danger { color: #b03a2e; margin-left: 14px; }
+  /* 删除要点两下：第一下之后控件变成「确认」的样子 */
+  .phead-go.armed { font-weight: 600; }
+  .rm.armed { background: #fdecea; border-color: #b03a2e; }
+  /* 等服务端的那一下：被点的行变淡、不再响应，失败时恢复；保存成功后那一行先收起来 */
+  .busy { opacity: .4; pointer-events: none; transition: opacity .12s; }
+  .gone { display: none; }
   /* 「＋」点开的菜单：列出现有的自定义分组，最下面一行新建 */
   .split-menu {
     position: fixed; z-index: 60; width: 264px; max-height: 62vh; display: flex; flex-direction: column;
@@ -353,6 +376,9 @@
   .dep-svg.hot { stroke: #4a7fb5; opacity: 1; }
   .dep-svg.bad { stroke: var(--cycle); stroke-dasharray: 4 3; }
   .dep-svg.mutual { stroke: #c0392b; stroke-width: 2; stroke-dasharray: 6 3; }
+  /* 跨了 3 层以上的长线：默认很淡，选中它连着的模块时亮成和别的线一样 */
+  .dep-svg.far-svg { opacity: .14; }
+  .dep-svg.far-svg.hot { opacity: 1; }
   .dep-svg.dim { opacity: .1; }
   .note { font-size: 14px; color: var(--muted); margin-top: 8px; line-height: 1.6; }
   .grp-svg.sel rect { fill: #d6e6f7; stroke: #2c5f94; stroke-width: 2.6; }
@@ -473,6 +499,10 @@
   /* 和当前模块没有依赖的包：整行更淡，悬停时恢复；它们上面没有线 */
   .focus-group-svg .far { opacity: .45; }
   .focus-group-svg .far:hover { opacity: 1; }
+  /* 中间这一列按层分开：级与级之间一道淡虚线 */
+  .focus-sep-svg { stroke: #dbe2ea; stroke-dasharray: 3 3; }
+  /* 级别之间的汇总线（选中的是整个模块时） */
+  .dep-svg.intra-sum { stroke: #4a7fb5; opacity: 1; fill: none; stroke-linejoin: round; }
   .focus-gap-svg { font-size: 12px; fill: var(--muted); font-family: -apple-system, "PingFang SC", system-ui, sans-serif; }
   /* 框底的开关：展开或收起无关的包 */
   .focus-more-svg { font-size: 12.5px; fill: #2c5f94; cursor: pointer; pointer-events: all; font-family: ui-monospace, monospace; }
@@ -591,6 +621,11 @@
     <select id="baseSel" class="hdr-sel" title="基线：改动之前的版本"></select>
     <span class="cmp">到</span>
     <select id="targetSel" class="hdr-sel" title="目标：改动之后的版本"></select>
+    <span class="hdr-label">分层</span>
+    <select id="layerSel" class="hdr-sel" title="层号按什么数。默认「从基础往上数」；「从入口往下数」是拿来对照的试验规则，层名不套用">
+      <option value="">从基础往上数</option>
+      <option value="entry">从入口往下数</option>
+    </select>
     <input id="inlineInput" class="inline-input" style="display:none">
     <span id="cacheInfo" class="cache"></span>
   </div>
@@ -604,6 +639,7 @@
         <span title="这次新建的包，或者这次开始引用的外部依赖"><i class="new"></i>新增</span>
         <span>箭头 = 依赖方向</span>
         <span id="legendThick" hidden>线越粗 = 涉及的包越多</span>
+        <span id="legendFar" hidden><i class="far-line"></i>跨 3 层以上的依赖，选中模块才亮</span>
         <span id="legendPin" hidden><svg class="pin-mark" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="5" cy="5" r="3.5"></circle><path class="shaft" d="M6.4 6.4 L9.6 9.6"></path><path class="needle" d="M9 9 L14 14"></path></svg>自定义分组 · 点线是它的包的来源</span>
       </div>
       <div id="hint"></div>
@@ -724,10 +760,13 @@ function badgeHTML(p) {
 
 // 包 -> 所属模块，聚焦视图按这个分组
 const moduleOfPkg = new Map();
+// 包 -> 层号（越大越靠近入口）。模块视图的中间一列按它排上下
+let PKG_LAYER = {};
 // 架构图上从包推出来的两样：每个模块里有几个包改了、每个包属于哪个模块。
 // 图换了（改完自定义分组）要跟着重算，所以收在一个函数里
 function adoptArch(na) {
   A = na;
+  PKG_LAYER = A.pkgLayers || {};
   (A.groups || []).forEach(g => {
     g.changed = (g.packages || []).filter(p => pkgChanged(p)).length;
   });
@@ -792,9 +831,12 @@ const gBoxes = svg.querySelector('#boxes');
 
 let width = 800, height = 500;
 
-function curve(x1, y1, x2, y2) {
+// bulge 是侧向的弯：两个控制点一起往左或往右挪，线的中段就朝那边鼓出去（约挪动量的四分之三）。
+// 0 是不弯，两头竖直进出
+function curve(x1, y1, x2, y2, bulge) {
   const my = (y1 + y2) / 2;
-  return `M ${x1} ${y1} C ${x1} ${my}, ${x2} ${my}, ${x2} ${y2}`;
+  const b = bulge || 0;
+  return `M ${x1} ${y1} C ${x1 + b} ${my}, ${x2 + b} ${my}, ${x2} ${y2}`;
 }
 // 右侧的每一块都能折叠。状态按「块的种类」记而不是按包记：
 // 在一个包上把「依赖」折起来，换到别的包多半也不想看。
@@ -891,6 +933,8 @@ function clearCanvas() { gLinks.innerHTML = ''; gBoxes.innerHTML = ''; }
 const BOX_W = 182, BOX_H = 48, BOX_GAP = 26, BAND_H = 104, PAD = 40, LABEL_W = 96;
 // 「仓库文件」那个框比模块框宽（第二行要写下「哪几个目录各几个文件」），它和第一层之间的间距也比模块之间的大
 const LOOSE_W = 460, LOOSE_ROW = BOX_H + 44;
+// 相邻两层错开多少像素
+const STAGGER = 44;
 
 // 模块第二行写「位置 · N 包」。位置太长时从左边截，保留离它最近的几级目录，后面的统计不动。
 function whereLine(where, stat) {
@@ -919,7 +963,12 @@ function renderArch() {
   A.bands.forEach(b => {
     const n = b.groups.length;
     const total = n * BOX_W + (n - 1) * BOX_GAP;
-    const x0 = LABEL_W + (width - LABEL_W - total) / 2;
+    // 层与层左右错开一点。每一层都居中的话，只有一两个框的层会叠成一根竖柱，
+    // 从上到下的线全挤在这条竖线上，看不出谁指向谁；错开以后线是斜的，彼此分得开。
+    // 两头留够地方，别把框挤出画布
+    const room = (width - LABEL_W - total) / 2 - 6;
+    const stag = (b.index % 2 ? 1 : -1) * Math.max(0, Math.min(STAGGER, room));
+    const x0 = LABEL_W + (width - LABEL_W - total) / 2 + stag;
     const y = top + b.index * BAND_H;
     b.groups.forEach((g, i) => { g.x = x0 + i * (BOX_W + BOX_GAP); g.y = y; });
   });
@@ -937,12 +986,50 @@ function renderArch() {
 
   // 边
   const byPath = new Map(A.groups.map(g => [g.path, g]));
+  // 每条线的出发点和落点不用框的正中，沿着框的边摊开：一个框连出（连入）好几条线时，
+  // 按另一头的左右顺序各占一个点，线不在框的同一点上汇成一束。点太多了放不下（间距不到 14 像素）就合并成几个点
+  const spread = (list, otherX) => {
+    list.sort((p, q) => otherX(p) - otherX(q));
+    const n = list.length, lo = BOX_W * 0.18, usable = BOX_W * 0.64;
+    const pts = Math.max(1, Math.min(n, Math.floor(usable / 14) + 1));
+    list.forEach((e, i) => { e._x = pts === 1 ? BOX_W / 2 : lo + usable * Math.round(i * (pts - 1) / (n - 1)) / (pts - 1); });
+  };
+  const outs = new Map(), ins = new Map();
+  A.edges.forEach(e => {
+    if (!byPath.has(e.from) || !byPath.has(e.to)) return;
+    if (!outs.has(e.from)) outs.set(e.from, []);
+    if (!ins.has(e.to)) ins.set(e.to, []);
+    outs.get(e.from).push(e);
+    ins.get(e.to).push(e);
+  });
+  outs.forEach((list, from) => spread(list, e => byPath.get(e.to).x));
+  ins.forEach((list, to) => {
+    // 落点先按出发点的位置排，再由 spread 赋值；出发点那一轮已经给 e._x 赋过值，这里要另存一个
+    list.forEach(e => { e._sx = e._x; });
+    spread(list, e => byPath.get(e.from).x);
+    list.forEach(e => { e._inX = e._x; e._x = e._sx; });
+  });
+  const centerX = LABEL_W + (width - LABEL_W) / 2;
+  let farCount = 0;
   A.edges.forEach(e => {
     const a = byPath.get(e.from), b = byPath.get(e.to);
     if (!a || !b) return;
+    // 跨层的长线往外弯一点，不和中间各层之间的短线叠在一起。弯向离这条线的中间最近的那边；
+    // 正好在画布中间的，按出发的层左右交替
+    const span = b.band - a.band;
+    let bulge = 0;
+    if (span >= 2) {
+      const midX = (a.x + b.x) / 2 + BOX_W / 2;
+      const side = Math.abs(midX - centerX) < 24 ? (a.band % 2 ? 1 : -1) : Math.sign(midX - centerX);
+      bulge = side * Math.min(70, (span - 1) * 8);
+    }
+    // 跨了 3 层以上的线默认画得很淡：一个规则下几乎每个模块都依赖最底下那几个基础模块，
+    // 这种长线有几十条，全画出来中间就是一团。淡线只表示「有这层关系」，选中模块时它的长线才亮（见样式 far-svg）
+    const far = span >= 3 && !e.mutual && !e.violation;
     const p = document.createElementNS(NS, 'path');
-    p.setAttribute('d', curve(a.x + BOX_W / 2, a.y + BOX_H, b.x + BOX_W / 2, b.y));
-    p.setAttribute('class', 'dep-svg' + (e.mutual ? ' mutual' : (e.violation ? ' bad' : '')));
+    p.setAttribute('d', curve(a.x + e._x, a.y + BOX_H, b.x + e._inX, b.y, bulge));
+    p.setAttribute('class', 'dep-svg' + (far ? ' far-svg' : '') + (e.mutual ? ' mutual' : (e.violation ? ' bad' : '')));
+    if (far) farCount++;
     // 粗细要写进行内样式：样式表里 .dep-svg 定了粗细，写在属性上会被样式表盖掉
     p.style.strokeWidth = Math.min(6, 1 + Math.log2(e.count + 1) * 1.1);
     p.setAttribute('marker-end', (e.mutual || e.violation) ? 'url(#ar-bad)' : 'url(#ar)');
@@ -951,6 +1038,7 @@ function renderArch() {
     p.dataset.to = e.to;
     gLinks.appendChild(p);
   });
+  document.getElementById('legendFar').hidden = !farCount;
 
   if (loose) drawLoose(PAD);
 
@@ -970,15 +1058,16 @@ function renderArch() {
     box.setAttribute('rx', 6);
     el.appendChild(box);
 
-    // 名字拆两行。没起别名时，第一行是路径的最后一段，第二行是父路径。
-    // 起了别名后名字换成了人话，原来的路径只能整条放回第二行，不然看图的人不知道它在仓库的哪里。
+    // 名字拆两行：第一行是别名，没起别名就是路径的最后一段；第二行一律是全路径，
+    // 起了别名的人才知道它在仓库的哪里，没起别名的也不用自己把两行拼起来。
     // 自定义分组没有目录：第一行是它的名字，第二行写「自定义」
     const manual = !!g.manual;
     const fullPath = g.path || '';
     const nameText = manual ? g.display : (g.label || g.display || fullPath);
     const slash = nameText.lastIndexOf('/');
     const head = manual ? g.display : (g.label || (slash >= 0 ? nameText.slice(slash + 1) : nameText));
-    const where = manual ? '自定义' : (g.label ? fullPath : (slash >= 0 ? nameText.slice(0, slash) : ''));
+    // 第二行一律写全路径。原来没起别名时只写父目录（里面那些包的共同前缀），和右栏的包列表不是同一个写法
+    const where = manual ? '自定义' : fullPath;
 
     const name = document.createElementNS(NS, 'text');
     name.setAttribute('x', 12);
@@ -1149,7 +1238,7 @@ function render() {
   // 操作说明跟页面走：两个页面能点的东西不一样（架构图双击进模块视图；模块视图双击上下游的框进它的视图，箭头跳走）
   document.getElementById('hint').textContent = (mode === 'focus'
     ? '操作：单击选中 · 双击上下游的框进它的视图 · ↗ 跳到对应模块'
-    : '操作：单击选中模块 · 双击进它的视图 · 点空白取消选中') + ' · 滚轮缩放 · 拖拽平移 · 右侧点文件或符号看代码 · 模块详情里点 ＋ 把包加进自定义分组';
+    : '操作：单击选中模块 · 双击进它的视图 · 点空白取消选中') + ' · 滚轮缩放 · 拖拽平移 · 右侧点文件或符号看代码 · 详情里点 ＋ 把包加进分组';
   // 先同步历史再画面包屑：来路是同步历史时才算出来的
   if (!restoring) syncHistory();
   renderCrumb();
@@ -1329,8 +1418,20 @@ function renderFocus() {
   // 没有模块可展示就回架构图
   if (!mod) { mode = 'arch'; renderArch(); return; }
 
-  const mids = (mod.packages || []).slice().sort((a, b) => a.localeCompare(b));
+  // 中间这一列按层号排：层号大的靠近入口，排在上面。默认规则下一个模块的包多半在同一层；
+  // 从入口往下数时它们散在好几层（模块只有一个框，放在它被用到的最深处），组里的上下关系就在这里看
+  const mids = (mod.packages || []).slice().sort((a, b) =>
+    ((PKG_LAYER[b] || 0) - (PKG_LAYER[a] || 0)) || (pkgChanged(b) - pkgChanged(a)) || a.localeCompare(b));
   const inMod = new Set(mids);
+  // 组内的上下游：中间这一列里，一个包依赖同列的另一个包
+  const intra = [];
+  const seenIntra = new Set();
+  mids.forEach(a => (pkgDeps.get(a) || []).forEach(b => {
+    if (inMod.has(b) && !seenIntra.has(a + '|' + b)) {
+      seenIntra.add(a + '|' + b);
+      intra.push({ from: a, to: b });
+    }
+  }));
 
   // 这个模块和外界之间的包级依赖：mid 是中间的包，pkg 是外面那个包。同一个包对只记一次。
   const upPairs = [], downPairs = [], seen = new Set();
@@ -1394,6 +1495,14 @@ function renderFocus() {
   });
   boxes.forEach(b => { b.rows = rowsOf(b.list, boxW, false, true); b.farRows = rowsOf(b.far, boxW, false, true); });
   const midRows = rowsOf(mids, midW, true, false);
+  // 层级：层号相同的包是同一级，从上往下编 0、1、2…。只有一级时不画分隔线
+  const levelOf = {};
+  let levelCount = 0;
+  midRows.forEach(r => {
+    const l = PKG_LAYER[r.pkg];
+    if (!(l in levelOf)) levelOf[l] = levelCount++;
+    r.level = levelOf[l];
+  });
 
   // 竖向排。位置只和模块有关，和选中无关，点选时画面不跳。
   const TOP = PAD + 64;      // 上面留给状态行和三列的标题（面包屑在页头，不占图的地方）
@@ -1421,7 +1530,15 @@ function renderFocus() {
   focusMid = mid;
   mid.y = TOP;
   let ry = TOP + 26;
-  midRows.forEach(r => { r.y = ry; ry += r.h; });
+  let prevLevel = -1;
+  midRows.forEach(r => {
+    // 换了一级：先留一道缝，缝里画分隔线
+    if (prevLevel >= 0 && r.level !== prevLevel) ry += 12;
+    r.sepY = prevLevel >= 0 && r.level !== prevLevel ? ry - 6 : 0;
+    prevLevel = r.level;
+    r.y = ry;
+    ry += r.h;
+  });
   mid.h = ry - TOP + 8;
   const midBottom = ry + 8;
   // 三列上下居中，不从顶上对齐：两侧的框一多就全挤在上面，线也跟着挤成一团
@@ -1439,7 +1556,7 @@ function renderFocus() {
   centerCol(right, rightBottom);
   const midOff = (tallest - midBottom) / 2;
   mid.y += midOff;
-  midRows.forEach(r => { r.y += midOff; });
+  midRows.forEach(r => { r.y += midOff; if (r.sepY) r.sepY += midOff; });
   height = Math.max(320, tallest + PAD + 8);
   // 两侧留出画线的距离；总宽不到 760 时把间距撑开
   const GAP = Math.max(90, (760 - 2 * PAD - 2 * boxW - midW) / 2);
@@ -1483,7 +1600,7 @@ function renderFocus() {
   }
   if (status) svgText(gBoxes, width / 2, PAD + 20, 'focus-status-svg', status, 'middle');
   svgText(gBoxes, leftX, PAD + 42, 'focus-side-svg', SIDE_UP + (left.length ? '' : '（无）'));
-  svgText(gBoxes, midX, PAD + 42, 'focus-side-svg', `当前模块 · ${mids.length} 个包`);
+  svgText(gBoxes, midX, PAD + 42, 'focus-side-svg', `当前模块 · ${mids.length} 个包` + (levelCount > 1 ? ` · 分 ${levelCount} 级，上靠近入口` : '') + (intra.length ? ` · 组内依赖 ${intra.length} 条` : ''));
   svgText(gBoxes, rightX, PAD + 42, 'focus-side-svg', SIDE_DOWN + (right.length ? '' : '（无）'));
 
   // 线：暗的先画，亮的盖在上面
@@ -1570,6 +1687,56 @@ function renderFocus() {
   const joined = new Set(midSel ? [] : allPairs.filter(lineOn).map(l => l.id + '|' + l.pkg));
   const joinedUp = new Set(midSel ? [] : upPairs.filter(lineOn).map(l => l.mid));
   const joinedDown = new Set(midSel ? [] : downPairs.filter(lineOn).map(l => l.mid));
+
+  // 组内的上下游画在中间那个框的右侧内沿：从发起依赖的那一行出发，向右出来一点，竖着走，再回到被依赖的那一行，
+  // 箭头指着那一行进去。两侧外沿留给对外的线（左边接上游，右边接下游），互不打架。
+  // 选中的是整个模块时画级别之间的汇总线（一条线的粗细是条数）；点了包或点了两侧的框，换成包级别的线
+  const drawIntra = (g2, w) => {
+    const rowOf = new Map(midRows.map(r => [r.pkg, r]));
+    const arc = (a, b, k, cls, width, tip) => {
+      const ra = rowOf.get(a), rb = rowOf.get(b);
+      if (!ra || !rb) return;
+      const x0 = w - 24, x1 = midSel ? w - 12 : w - 20 + 4 * (k % 3);
+      const ya = ra.y - mid.y + ra.h / 2, yb = rb.y - mid.y + rb.h / 2;
+      if (Math.abs(ya - yb) < 4) return;
+      const path = document.createElementNS(NS, 'path');
+      path.setAttribute('d', `M ${x0} ${ya} H ${x1} V ${yb} H ${x0 + 2}`);
+      path.setAttribute('class', cls);
+      if (width) path.style.strokeWidth = width;
+      path.setAttribute('marker-end', 'url(#ar-on)');
+      path.dataset.from = a;
+      path.dataset.to = b;
+      if (tip) {
+        const t = document.createElementNS(NS, 'title');
+        t.textContent = tip;
+        path.appendChild(t);
+      }
+      g2.appendChild(path);
+      const dot = document.createElementNS(NS, 'circle');
+      dot.setAttribute('cx', x0);
+      dot.setAttribute('cy', ya);
+      dot.setAttribute('r', 2.5);
+      dot.setAttribute('class', 'focus-join-svg');
+      g2.appendChild(dot);
+    };
+    if (midSel) {
+      // 级别之间的汇总线：从上面那一级的最后一行出发，落到下面那一级的第一行
+      const firstOf = {}, lastOf = {};
+      midRows.forEach(r => { if (!(r.level in firstOf)) firstOf[r.level] = r.pkg; lastOf[r.level] = r.pkg; });
+      const count = {};
+      intra.forEach(e => { const a = rowOf.get(e.from), b = rowOf.get(e.to); if (!a || !b) return; const k = a.level + '>' + b.level; count[k] = (count[k] || 0) + 1; });
+      Object.keys(count).forEach(k => {
+        const [i, j] = k.split('>').map(Number);
+        const n = count[k];
+        arc(lastOf[i], firstOf[j], 0, 'dep-svg intra-sum', Math.min(5.2, 1.6 + Math.log2(n + 1) * 0.9).toFixed(1), `组内依赖 ${n} 条：第 ${i + 1} 级 → 第 ${j + 1} 级`);
+      });
+      return;
+    }
+    const on = e => e.from === selectedPkg || e.to === selectedPkg ||
+      (selBox && (selBox.midSet.has(e.from) || selBox.midSet.has(e.to)));
+    intra.filter(e => !on(e)).forEach((e, i) => arc(e.from, e.to, i, 'dep-svg off'));
+    intra.filter(on).forEach((e, i) => arc(e.from, e.to, i, 'dep-svg on'));
+  };
 
   // 画一个模块框。三列用的是同一种框：标题是模块，下面是包。isMid 表示这是中间那个当前模块
   const drawBox = (b, x, isMid) => {
@@ -1665,7 +1832,18 @@ function renderFocus() {
       row.appendChild(go);
       svgText(row, w - 10, top + 13, 'focus-go-glyph-svg', '↗', 'end');
     };
+    if (isMid) b.rows.forEach(r => {
+      if (!r.sepY) return;
+      const line = document.createElementNS(NS, 'line');
+      line.setAttribute('x1', 10);
+      line.setAttribute('x2', w - 10);
+      line.setAttribute('y1', r.sepY - b.y);
+      line.setAttribute('y2', r.sepY - b.y);
+      line.setAttribute('class', 'focus-sep-svg');
+      g2.appendChild(line);
+    });
     b.rows.forEach(r => drawRow(r, false));
+    if (isMid) drawIntra(g2, w);
     if (!isMid && b.open && b.farRows.length) {
       svgText(g2, 10, b.gapY - b.y + 13, 'focus-gap-svg', `和当前模块没有依赖 · ${b.farRows.length}`);
       b.farRows.forEach(r => drawRow(r, true));
@@ -1734,27 +1912,29 @@ function renderCrumb() {
   const sep = () => { const s = document.createElement('span'); s.className = 'crumb-sep'; s.textContent = '›'; return s; };
   const segs = [];        // 能点的段
   let last;               // 当前页
+  // 面包屑的每一段对应浏览器历史里的一条：架构图，和一路进来的每个模块视图。所以它和后退键一一对应。
+  // 当前这一页里选中的东西（架构页选的模块、模块视图里选的包或上下游的框）不另起一段，当作后缀写在当前段的后面：
+  // 以前多起一段，点几下就有好几段，而后退键并不跟着走，点了什么效果没法预期。
+  // 带后缀的当前段可以点：点了就是取消这个选中，只看这一页本身
+  let suffix = '', clearSel = null;
+  const deselectArch = () => { selectedGroup = null; showEmpty('点击一个模块看详情'); render(); fit(); };
+  const deselectFocus = () => { selectedPkg = null; focusGroup = 'mid'; viewed.pkg = null; viewed.box = 'mid'; render(); showGroup(currentGroup, false); };
   if (mode === 'arch') {
-    if (!panelGroup) last = '架构图';
-    else {
-      segs.push(['架构图', '回到架构图，不选中任何模块', () => { mode = 'arch'; selectedGroup = null; showEmpty('点击一个模块看详情'); render(); fit(); }]);
-      last = groupName(panelGroup);
-    }
+    if (panelGroup === LOOSE) { suffix = LOOSE.label; clearSel = deselectArch; }
+    else if (panelGroup) { suffix = groupName(panelGroup); clearSel = deselectArch; }
+    last = '架构图';
   } else {
-    // 模块视图：架构图 › 来路上经过的模块… › 当前模块 › 右栏正在显示的包或模块框。
-    // 来路上的每一段都对应浏览器历史里的一条，点了是真的退到那一步；当前模块那一段点了是只看模块本身
     segs.push(['架构图', '回到架构图', backToArch]);
-    let deeper = null;
-    if (viewed.pkg) deeper = rel(viewed.pkg);
+    if (viewed.pkg) { suffix = rel(viewed.pkg); clearSel = deselectFocus; }
     else if (viewed.box && viewed.box !== 'mid') {
       const { key } = parseBoxId(viewed.box);
-      deeper = labelOf(A.groups.find(x => x.path === key), key);
+      suffix = labelOf(A.groups.find(x => x.path === key), key);
+      clearSel = deselectFocus;
     }
     trail.forEach((path, i) => {
       const name = groupName(A.groups.find(x => x.path === path) || { path });
       if (i < trail.length - 1) { segs.push([name, '后退到这一步', () => history.go(-(trail.length - 1 - i))]); return; }
-      if (deeper) segs.push([name, '只看这个模块本身', () => { selectedPkg = null; focusGroup = 'mid'; viewed.pkg = null; viewed.box = 'mid'; render(); showGroup(currentGroup, false); }]);
-      last = deeper || name;
+      last = name;
     });
     if (!trail.length) last = groupName(currentGroup);
   }
@@ -1764,7 +1944,16 @@ function renderCrumb() {
     last = code.file.slice(code.file.lastIndexOf('/') + 1);
   }
   segs.forEach(([text, tip, fn]) => crumbEl.append(link(text, tip, fn), sep()));
-  crumbEl.appendChild(cur(last || '…'));
+  if (suffix) {
+    const s = document.createElement('span');
+    s.className = 'crumb-cur clickable';
+    s.textContent = `${last || '…'}：${suffix}`;
+    s.title = '「' + suffix + '」是这一页里选中的东西，不是另一页。点一下取消选中，只看这一页本身';
+    s.addEventListener('click', () => { closeCode(); clearSel(); });
+    crumbEl.appendChild(s);
+  } else {
+    crumbEl.appendChild(cur(last || '…'));
+  }
 }
 
 // ---------- 面板 ----------
@@ -2412,6 +2601,10 @@ const baseSel = document.getElementById('baseSel');
 const targetSel = document.getElementById('targetSel');
 fillSelect(baseSel, DATA.refs, PARAMS.base || '', r => go({ base: r }));
 fillSelect(targetSel, DATA.targets, PARAMS.target || '', r => go({ target: r }));
+// 分层规则是拿来对照的试验开关：换一个选项就是带着 layers 参数把这一页重新打开
+const layerSel = document.getElementById('layerSel');
+layerSel.value = PARAMS.layers || '';
+layerSel.addEventListener('change', () => go({ layers: layerSel.value || null }));
 
 const cacheInfo = document.getElementById('cacheInfo');
 if (DATA.cache && DATA.cache.path) {
@@ -2463,6 +2656,8 @@ function apiUrl(path, extra) {
 let sum = [];
 function buildSum() {
   sum = [];
+  // 用的是对照的试验规则时说一声，免得把它当成默认的层号
+  if ((PARAMS.layers || '') === 'entry') sum.push('分层：从入口往下数（试验）');
   sum.push(`${A.groups.length} 个模块 / ${A.bands.length} 层`);
   sum.push(`${Object.values(symbolsByPkg).reduce((s, l) => s + l.length, 0)} 个符号`);
   if (len(A.cycles)) sum.push(`${A.cycles.length} 个循环依赖`);
@@ -2493,7 +2688,8 @@ function renderSummary() {
     ? [`${len(currentGroup.packages)} 个包`, `层 ${currentGroup.min}~${currentGroup.max}`, `上游 ${currentGroup.inDegree}`, `下游 ${currentGroup.outDegree}`]
     : sum;
   summaryEl.textContent = parts.join(' · ');
-  summaryEl.title = (DATA.compare && DATA.compare.tip) || '';
+  // 这一行放不下时会被截掉，悬停能给全；对比的说明接在后面
+  summaryEl.title = parts.join(' · ') + ((DATA.compare && DATA.compare.tip) ? '\n' + DATA.compare.tip : '');
   // 列的包都不在了的自定义分组：图上没有它，这里提一句，点开能删
   const empties = emptySplits();
   if (empties.length) {
@@ -2894,15 +3090,14 @@ panel.addEventListener('click', ev => {
     foldState.set(box.dataset.sec, box.classList.contains('folded'));
     return;
   }
-  // 自定义分组的三个操作：「＋」把包加进一个分组，「移除」把它从分组里拿走，删除整个分组
+  // 自定义分组的三个操作：「＋」把包加进一个分组，「移除」把它从分组里拿走，删除整个分组（点两下才真删）。
+  // 删除要排在最前面：「删除这个分组」和下面的「在图上看这个模块」是同一种样式，排在了它后面就会被那一个分支接走
+  const del = ev.target.closest('[data-del-split]');
+  if (del) { armConfirm(del, '再点一下，确认删除', () => deleteSplit(del.dataset.delSplit, del)); return; }
   const add = ev.target.closest('.add');
   if (add) { openSplitMenu(add, dataOf(add.closest('[data-pkg]'), 'data-pkg')); return; }
   const rm = ev.target.closest('.rm');
-  if (rm) {
-    if (rm.dataset.delSplit) { deleteSplit(rm.dataset.delSplit); return; }
-    removeFromSplit(rm.dataset.rm, rm.dataset.pkg);
-    return;
-  }
+  if (rm) { removeFromSplit(rm.dataset.rm, rm.dataset.pkg, rm.closest('.row')); return; }
   const chg = ev.target.closest('.chg');
   if (chg) {
     openDiff(chg.dataset.file, +chg.dataset.line || 0, chg.dataset.side);
@@ -3130,7 +3325,9 @@ function fitFocus() {
 // 入口是包行尾的「＋」：点开一个小菜单，列着现有的分组，最下面一行新建。
 
 // 改一处自定义分组。成功返回 true；失败只提示，页面不动
-async function splitCall(body) {
+// el 是被点的那个控件（或它所在的行）：等服务端的时候它变淡、不再响应，失败时恢复
+async function splitCall(body, el) {
+  if (el) el.classList.add('busy');
   try {
     const res = await fetch(apiUrl('/api/annotate'), {
       method: 'POST',
@@ -3140,9 +3337,33 @@ async function splitCall(body) {
     if (!res.ok) throw new Error(await res.text());
     return true;
   } catch (e) {
+    if (el) el.classList.remove('busy');
     alert('保存失败：' + e.message + '\n（需要用 fathomctl serve 打开）');
     return false;
   }
+}
+
+// 破坏性的操作点两下：第一下把它换成「再点一下确认」，第二下才真做，几秒不动就恢复原样。
+// 不用浏览器自带的确认框：有的内嵌浏览器面板里它根本不弹，点了就像没反应
+function armConfirm(el, label, action) {
+  if (el._armed) {
+    el._armed = false;
+    clearTimeout(el._timer);
+    action();
+    return;
+  }
+  el._armed = true;
+  const old = el.textContent, oldTitle = el.title;
+  el.textContent = label;
+  el.title = '再点一下就删掉；几秒内不点就取消';
+  el.classList.add('armed');
+  el._timer = setTimeout(() => {
+    if (!el.isConnected) return;
+    el._armed = false;
+    el.textContent = old;
+    el.title = oldTitle;
+    el.classList.remove('armed');
+  }, 5000);
 }
 
 // 改完自定义分组，向服务端要一张新的架构图换上。不整页刷新：缩放、平移、右栏正在看的东西都还在。
@@ -3150,7 +3371,7 @@ async function splitCall(body) {
 async function refreshArch() {
   let na;
   try {
-    const q = new URLSearchParams({ repo: repoPath, base: PARAMS.base || '', target: PARAMS.target || '' });
+    const q = new URLSearchParams({ repo: repoPath, base: PARAMS.base || '', target: PARAMS.target || '', layers: PARAMS.layers || '' });
     const res = await fetch('/api/arch?' + q.toString());
     if (!res.ok) throw new Error(await res.text());
     na = (await res.json()).arch;
@@ -3186,26 +3407,29 @@ async function refreshArch() {
   }
 }
 
+// 加一个包。保存一成功就先给反馈（那一行收起来、提示出现），再向服务端要新的架构图：
+// 保存只要几毫秒，换图要过一下服务端，不能让人等换图的时候以为没点上
 async function addToSplit(name, pkg) {
   const isNew = !(A.splits || []).some(s => s.name === name);
-  if (!(await splitCall({ action: 'add', name, pkg }))) return;
-  // 新建的分组：图上第一次出现时，图钉播一下按下去
+  const rows = [...panel.querySelectorAll(`.row[data-pkg="${CSS.escape(pkg)}"]`)];
+  if (!(await splitCall({ action: 'add', name, pkg }, rows[0]))) return;
+  rows.forEach(r => r.classList.add('gone'));
   if (isNew) justPinned = '#' + name;
-  await refreshArch();
   toast(`已加到「${name}」`);
+  await refreshArch();
 }
 
-async function removeFromSplit(name, pkg) {
-  if (!(await splitCall({ action: 'remove', name, pkg }))) return;
-  await refreshArch();
+async function removeFromSplit(name, pkg, row) {
+  if (!(await splitCall({ action: 'remove', name, pkg }, row))) return;
+  if (row) row.classList.add('gone');
   toast(`已从「${name}」移走`);
+  await refreshArch();
 }
 
-async function deleteSplit(name) {
-  if (!confirm(`删除自定义分组「${name}」？\n它的包会回到自动拆分的结果里，职责和备注一起删掉。`)) return;
-  if (!(await splitCall({ action: 'delete', name }))) return;
-  await refreshArch();
+async function deleteSplit(name, el) {
+  if (!(await splitCall({ action: 'delete', name }, el))) return;
   toast(`已删除「${name}」`);
+  await refreshArch();
 }
 
 // 给自定义分组改名。名字是身份的一部分（模块路径是 #名字），所以地址里的选中、正在看的那个模块都要跟着换
@@ -3343,6 +3567,17 @@ panel.addEventListener('mouseleave', () => setHoverEls([]));
 
 openFromURL();
 window.addEventListener('resize', () => { if (mode === 'focus') fitFocus(); else fit(); });
+// 舞台只变高不变宽（页头换行、面板折行），说明页头占了更多或更少的地方：把图反向挪同样的距离，
+// 它在屏幕上的位置就不动，不会「跳」一下。宽也变了的是窗口在拖，那归上面的 resize 管，这里不动
+let stageSize = null;
+new ResizeObserver(() => {
+  const w = stage.clientWidth, h = stage.clientHeight;
+  const prev = stageSize;
+  stageSize = w && h ? { w, h } : null;
+  if (!prev || !stageSize || prev.w !== w || prev.h === h) return;
+  view.y += prev.h - h;
+  applyView();
+}).observe(stage);
 </script>
 </body>
 </html>

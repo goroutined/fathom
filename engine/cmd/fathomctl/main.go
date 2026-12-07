@@ -19,6 +19,7 @@ import (
 	"runtime/pprof"
 	"time"
 
+	"github.com/goroutined/fathom/engine/internal/arch"
 	"github.com/goroutined/fathom/engine/internal/diff"
 	"github.com/goroutined/fathom/engine/internal/git"
 	"github.com/goroutined/fathom/engine/internal/index"
@@ -163,6 +164,7 @@ func runArch(args []string) {
 		repo    = fs.String("repo", ".", "仓库路径")
 		jsonOut = fs.Bool("json", false, "输出 JSON（给程序读），默认输出文本")
 		pkgs    = fs.Bool("pkgs", false, "列出每个模块的全部包，以及每个包所在的层")
+		layers  = fs.String("layers", "", "分层规则：留空是从基础往上数（默认），entry 是从入口往下数（试验）")
 	)
 	if err := fs.Parse(args); err != nil {
 		fatalf("%v", err)
@@ -180,7 +182,10 @@ func runArch(args []string) {
 	if err != nil {
 		fatalf("%v", err)
 	}
-	a := view.Architecture(abs, g)
+	if *layers != "" && *layers != string(arch.LayerFromEntry) {
+		fatalf("-layers 只能是 entry（从入口往下数，试验）")
+	}
+	a := view.ArchitectureWith(abs, g, arch.LayerMode(*layers))
 	stale := view.StaleAnnotations(abs, a)
 	if *jsonOut {
 		out, err := json.MarshalIndent(view.ArchReport{

@@ -23,6 +23,7 @@ import (
 	"sync"
 
 	"github.com/goroutined/fathom/engine/internal/annotate"
+	"github.com/goroutined/fathom/engine/internal/arch"
 	"github.com/goroutined/fathom/engine/internal/diff"
 	"github.com/goroutined/fathom/engine/internal/git"
 	"github.com/goroutined/fathom/engine/internal/index"
@@ -170,10 +171,16 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 	if !q.Has("target") {
 		target = s.DefaultTarget
 	}
+	// 分层规则是拿来对照的试验开关：留空是默认的从基础往上数，entry 是从入口往下数
+	layers := q.Get("layers")
+	if layers != "" && layers != string(arch.LayerFromEntry) {
+		http.Error(w, "layers 只能是 entry（从入口往下数，试验）", http.StatusBadRequest)
+		return
+	}
 
 	unlock := s.lock(abs)
 	defer unlock()
-	ld, err := s.load(abs, base, target)
+	ld, err := s.load(abs, base, target, layers)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -206,16 +213,17 @@ type loaded struct {
 	isRepo bool          // 这个目录是不是 git 仓库
 }
 
-// load 按对比的两端把图准备好。
+// load 按对比的两端把图准备好。layers 是分层规则（地址里的 layers 参数），调用方已经校验过取值。
 // 哪个版本建不起来都不算失败，原因写在 Options 里，页面照常显示，只是少一层对比。
 //
 // 页面和 /api/arch 共用。调用方负责给仓库加锁（同一个仓库同时只索引一次）。
-func (s *Server) load(abs, base, target string) (*loaded, error) {
+func (s *Server) load(abs, base, target, layers string) (*loaded, error) {
 	loader, err := s.loaderFor(abs)
 	if err != nil {
 		return nil, err
 	}
-	ld := &loaded{opt: view.Options{Params: view.Params{Repo: abs, Base: base, Target: target}}}
+	ld := &loaded{opt: view.Options{Params: view.Params{Repo: abs, Base: base, Target: target, LayerMode: layers}}}
+	ld.opt.LayerMode = arch.LayerMode(layers)
 	opt := &ld.opt
 
 	// 地图永远先拿工作区的图垫底：哪个版本建不起来，页面照样能看，只是没有对比
@@ -599,7 +607,8 @@ func splitEdit(repo, action, name, pkg, to string) error {
 // archJSON 返回当前对比下的架构图，带着标注和自定义分组。
 //
 // 页面改完自定义分组后调它换一张新图，不用整页刷新：缩放、平移、右栏正在看的东西都还在。
-// base、target 由页面带着来，是它已经解析过启动参数的值。
+// 只算图，不做对比、不列改动的文件：那两样是这个接口原先最慢的部分，而架构图用不上。
+// 目标版本由页面带着来（它已经解析过启动参数）；指定了就是目标版本的图，没指定就是工作区的图。
 func (s *Server) archJSON(w http.ResponseWriter, r *http.Request) {
 	abs, err := s.repoOf(r)
 	if err != nil {
@@ -607,15 +616,31 @@ func (s *Server) archJSON(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
+	layers := q.Get("layers")
+	if layers != "" && layers != string(arch.LayerFromEntry) {
+		http.Error(w, "layers 只能是 entry（从入口往下数，试验）", http.StatusBadRequest)
+		return
+	}
 	unlock := s.lock(abs)
 	defer unlock()
-	ld, err := s.load(abs, q.Get("base"), q.Get("target"))
+	loader, err := s.loaderFor(abs)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	d := view.Project(abs, ld.graph, nil, 5, ld.opt)
-	writeJSON(w, map[string]any{"arch": d.Arch})
+	wt, err := loader.Worktree(abs, false)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	g := wt.Graph
+	if target := q.Get("target"); target != "" && wt.Info.IsRepo {
+		// 目标版本建不起来就还用工作区的图垫底，和页面一个规矩
+		if tg, _, err := loader.AtRef(abs, target); err == nil {
+			g = tg
+		}
+	}
+	writeJSON(w, map[string]any{"arch": view.ArchitectureWith(abs, g, arch.LayerMode(layers))})
 }
 
 // resolve 把相对路径解析成仓库内的绝对路径，顺手挡掉目录穿越。

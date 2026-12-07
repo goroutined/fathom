@@ -62,6 +62,40 @@ func TestChangesWorkingTree(t *testing.T) {
 }
 
 // 两个 ref 对比时不含未跟踪文件，因为它们还没进任何一个版本。
+// 标注文件变了不算源码变了：工作区快照的键要忽略 .fathom/ 下的改动。
+// 不然每在页面上改一次名字，整个仓库都要重新索引一遍（实测一次 1 秒）。
+func TestInspectIgnoresFathomDirForSnapshot(t *testing.T) {
+	root := newRepo(t)
+	clean := Inspect(root)
+	if !clean.Clean || !clean.SnapshotClean {
+		t.Fatalf("刚提交的仓库应该既是干净的、索引上也是干净的：%+v", clean)
+	}
+
+	if err := os.MkdirAll(filepath.Join(root, ".fathom"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, root, ".fathom/architecture.yaml", "groups: {}\n")
+	onlyAnno := Inspect(root)
+	if onlyAnno.Clean {
+		t.Fatalf("有未跟踪的标注文件，git 眼里工作区是脏的")
+	}
+	if !onlyAnno.SnapshotClean || onlyAnno.SnapshotKey != onlyAnno.Head {
+		t.Fatalf("只改了 .fathom/ 下的文件，索引快照应该照旧用 HEAD 的那份：%+v", onlyAnno)
+	}
+
+	write(t, root, "a.txt", "1\n2 changed\n3\n")
+	dirty := Inspect(root)
+	if dirty.SnapshotClean || dirty.SnapshotKey == dirty.Head {
+		t.Fatalf("源码变了，快照键必须变：%+v", dirty)
+	}
+	// 再动一次标注文件：源码没变，键不该变
+	before := dirty.SnapshotKey
+	write(t, root, ".fathom/architecture.yaml", "groups: {}\nbands: {}\n")
+	if again := Inspect(root); again.SnapshotKey != before {
+		t.Fatalf("只改标注文件不该改快照键：%s → %s", before, again.SnapshotKey)
+	}
+}
+
 func TestChangesBetweenRefs(t *testing.T) {
 	root := newRepo(t)
 	base, err := Resolve(root, "HEAD")

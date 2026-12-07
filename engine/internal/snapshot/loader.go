@@ -171,8 +171,9 @@ func snapshotKey(info git.Info) (kind, key string) {
 	if !info.IsRepo {
 		return "", ""
 	}
-	if info.Clean {
+	// 看的是「索引眼里的干净」：只有 .fathom/ 下的标注文件变了，也直接复用 HEAD 的那份快照
+	if info.SnapshotClean {
 		return store.KindCommit, info.Head
 	}
-	return store.KindWorktree, info.Fingerprint
+	return store.KindWorktree, info.SnapshotKey
 }

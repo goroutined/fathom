@@ -28,6 +28,11 @@ type Info struct {
 	// Fingerprint 是工作区内容指纹。Clean 时等于 Head，
 	// 否则是 Head 加上所有变更文件的路径、大小、修改时间。
 	Fingerprint string
+	// SnapshotKey 是工作区快照的键，算法同 Fingerprint，但不把 fathom 自己的配置目录（.fathom/）算进去。
+	// 标注文件每改一次名字都会变，它不影响源码的图；算进去的话，每改一处标注都要把整个仓库重新索引一遍。
+	SnapshotKey string
+	// SnapshotClean 表示从索引的角度看工作区和 HEAD 一样：没有改动，或者只有 .fathom/ 下的文件不同。
+	SnapshotClean bool
 }
 
 // Inspect 读取 root 的版本状态。任何错误都不外抛，退化成「不是仓库」。
@@ -50,18 +55,53 @@ func Inspect(root string) Info {
 		// 拿不到状态就当脏的，宁可多算一次也不要用错的快照
 		info.Clean = false
 		info.Fingerprint = info.Head + "-unknown"
+		info.SnapshotKey = info.Fingerprint
 		return info
 	}
 
 	if len(bytes.TrimRight(status, "\x00")) == 0 {
 		info.Clean = true
 		info.Fingerprint = info.Head
+		info.SnapshotClean = true
+		info.SnapshotKey = info.Head
 		return info
 	}
 
 	info.Clean = false
 	info.Fingerprint = fingerprint(root, info.Head, status)
+
+	// 索引快照不看 .fathom/ 下的改动：那里的文件不参与建图，变了也不该让快照失效
+	indexed := withoutDir(status, ".fathom/")
+	if len(bytes.TrimRight(indexed, "\x00")) == 0 {
+		info.SnapshotClean = true
+		info.SnapshotKey = info.Head
+		return info
+	}
+	info.SnapshotKey = fingerprint(root, info.Head, indexed)
 	return info
+}
+
+// withoutDir 从 git status --porcelain=v1 -z 的输出里去掉某个目录下的条目，其余条目和顺序原样保留。
+// 正常条目形如 "XY path"；改名的旧路径是一个裸的 "path"。两种都按路径判断。
+func withoutDir(status []byte, dir string) []byte {
+	var out [][]byte
+	for _, tok := range bytes.Split(status, []byte("\x00")) {
+		if len(tok) == 0 {
+			continue
+		}
+		p := tok
+		if len(tok) > 3 && tok[2] == ' ' {
+			p = tok[3:]
+		}
+		if bytes.HasPrefix(p, []byte(dir)) {
+			continue
+		}
+		out = append(out, tok)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return bytes.Join(out, []byte("\x00"))
 }
 
 // fingerprint 把变更文件的路径、大小、修改时间揉进一个哈希。

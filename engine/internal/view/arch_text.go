@@ -8,17 +8,19 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/goroutined/fathom/engine/internal/annotate"
 	"github.com/goroutined/fathom/engine/internal/arch"
 	"github.com/goroutined/fathom/schema"
 )
 
 // Architecture 返回带标注的架构骨架，和页面上画的同一份。
+// 分层规则用默认的。
 func Architecture(repo string, g *schema.Graph) *arch.Architecture {
-	f, _ := annotate.Load(repo)
-	a := arch.Build(g, 5, splitsOf(f))
-	applyFile(f, a)
-	return a
+	return ArchitectureWith(repo, g, arch.LayerFromBase)
+}
+
+// ArchitectureWith 和 Architecture 一样，只是可以指定分层规则。
+func ArchitectureWith(repo string, g *schema.Graph, mode arch.LayerMode) *arch.Architecture {
+	return buildArch(repo, g, 5, mode)
 }
 
 // ArchReport 是 arch 命令的 JSON 输出：骨架本身，加上每个包所在的层。
