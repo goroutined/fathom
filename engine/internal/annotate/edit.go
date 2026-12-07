@@ -31,7 +31,7 @@ func SetGroupField(repo, key, field, value string) error {
 	default:
 		return fmt.Errorf("未知的标注字段 %q，只能是 label、role、note", field)
 	}
-	if err := editRepo(repo, func(root *yaml.Node) {
+	if err := editRepo(repo, func(root *yaml.Node) bool {
 		groups := mappingValue(root, "groups")
 		g := mappingValue(groups, key)
 		setText(g, field, value)
@@ -39,39 +39,43 @@ func SetGroupField(repo, key, field, value string) error {
 		if len(g.Content) == 0 {
 			removeKey(groups, key)
 		}
+		return true
 	}); err != nil {
 		return err
 	}
-	return editUser(repo, func(root *yaml.Node) {
+	return editUser(repo, func(root *yaml.Node) bool {
 		groups, ok := mappingAt(root, "groups")
 		if !ok {
-			return
+			return false
 		}
 		g, ok := mappingAt(groups, key)
 		if !ok {
-			return
+			return false
 		}
 		setText(g, field, "")
 		if len(g.Content) == 0 {
 			removeKey(groups, key)
 		}
+		return true
 	})
 }
 
 // SetBandLabel 改一条层的名字；label 为空表示删掉这个名字。
 func SetBandLabel(repo, key, label string) error {
-	return editRepo(repo, func(root *yaml.Node) {
+	return editRepo(repo, func(root *yaml.Node) bool {
 		setText(mappingValue(root, "bands"), key, label)
+		return true
 	})
 }
 
 // editRepo 改仓库级的标注文件，文件不存在就新建。
-func editRepo(repo string, edit func(root *yaml.Node)) error {
+// edit 返回 false 表示这次没有东西要改，文件不动（连格式规整都不做）。
+func editRepo(repo string, edit func(root *yaml.Node) bool) error {
 	return editFile(filepath.Join(repo, ".fathom", "architecture.yaml"), true, edit)
 }
 
 // editUser 改用户级的标注文件。文件不存在就什么都不做：个人备注不该被这里凭空创建出来。
-func editUser(repo string, edit func(root *yaml.Node)) error {
+func editUser(repo string, edit func(root *yaml.Node) bool) error {
 	p, err := userPath(repo)
 	if err != nil {
 		return nil
@@ -84,7 +88,7 @@ func editUser(repo string, edit func(root *yaml.Node)) error {
 // 这个文件要进版本库给团队评审，不能整体重写。做法是按 YAML 节点往返：注释、键的顺序、
 // 引号写法都留着，缩进沿用文件原来的（取第一行有缩进的行），新文件用两格。
 // 有三处一次性的规整：空行和文件头的 --- 会去掉，注释前面多出来的空格变成一个。
-func editFile(path string, create bool, edit func(root *yaml.Node)) error {
+func editFile(path string, create bool, edit func(root *yaml.Node) bool) error {
 	indent := 2
 	var root yaml.Node
 	data, err := os.ReadFile(path)
@@ -114,7 +118,9 @@ func editFile(path string, create bool, edit func(root *yaml.Node)) error {
 	if !isMapping {
 		root = yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{{Kind: yaml.MappingNode, Tag: "!!map"}}}
 	}
-	edit(root.Content[0])
+	if !edit(root.Content[0]) {
+		return nil
+	}
 	return writeYAML(path, &root, indent)
 }
 
@@ -238,10 +244,24 @@ func setText(m *yaml.Node, key, value string) {
 
 func keyNode(key string) *yaml.Node {
 	n := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: key}
-	if looksTyped(key) {
+	// 能原样写的键不加引号（cmd/server）；读起来像别的类型、或者不能原样写的（# 开头的自定义分组）加双引号。
+	// 加双引号而不是让编码器自己挑：它会挑单引号，和手写文件里的写法对不上，改一次名字整个键的引号都变了
+	if looksTyped(key) || plainUnsafe(key) {
 		n.Style = yaml.DoubleQuotedStyle
 	}
 	return n
+}
+
+// plainUnsafe 判断一个字符串能不能不加引号直接写在 YAML 里。
+func plainUnsafe(s string) bool {
+	if s == "" {
+		return true
+	}
+	switch s[0] {
+	case '#', '&', '*', '!', '|', '>', '\'', '"', '%', '@', '`':
+		return true
+	}
+	return strings.Contains(s, ": ") || strings.Contains(s, " #") || strings.HasSuffix(s, ":") || s != strings.TrimSpace(s)
 }
 
 // valueNode 造一个字符串节点。多行文字用块写法；原来带引号的保持带引号；

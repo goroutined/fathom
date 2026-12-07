@@ -9,6 +9,7 @@
 package arch
 
 import (
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -35,6 +36,9 @@ type Group struct {
 	// synthetic 表示这个组是拆分出来的，不是原始目录组。
 	// 拆分出来的组不再参与后续拆分，否则会拆出 app→app→app→tool 这种链。
 	Synthetic bool `json:"-"`
+	// Manual 表示这个组是人在标注文件里定的自定义分组：包是明确列出来的，不从属于哪个目录。
+	// 自动拆分不动它。
+	Manual bool `json:"manual,omitempty"`
 
 	// 标注字段，由覆盖层填，不参与计算
 	Label string `json:"label,omitempty"`
@@ -69,10 +73,13 @@ type Architecture struct {
 	Hubs    []string       `json:"hubs"`
 	Cycles  [][]string     `json:"cycles"`
 	Package map[string]int `json:"-"` // 包路径 -> 层号
+	// Splits 是每个自定义分组套用之后的状态，包括一个包都没生效、没进图的那些。
+	Splits []SplitState `json:"splits,omitempty"`
 }
 
 // Build 从图里推导架构。bandCount 是把多少层压成多少条带。
-func Build(g *schema.Graph, bandCount int) *Architecture {
+// splits 是人在标注文件里定的自定义分组，没有就传 nil。
+func Build(g *schema.Graph, bandCount int, splits []Split) *Architecture {
 	if bandCount < 1 {
 		bandCount = 1
 	}
@@ -158,6 +165,8 @@ func Build(g *schema.Graph, bandCount int) *Architecture {
 	}
 
 	groups = mergeSingletons(groups, layer)
+	var splitStates []SplitState
+	groups, splitStates = carveSplits(groups, splits, byPath, layer)
 	groups = splitWideGroups(groups, layer)
 	groups = splitReverseDeps(groups, deps, layer)
 	groups = renumberSynthetic(groups)
@@ -171,6 +180,9 @@ func Build(g *schema.Graph, bandCount int) *Architecture {
 			groups[i].OutDegree += outDeg[p]
 		}
 	}
+
+	// 自定义分组的来源要在所有分组都定型之后算：来源指的是「剩下的包现在在哪个模块里」
+	splitStates = withOrigins(splitStates, groups, byPath)
 
 	sort.Slice(groups, func(i, j int) bool {
 		if groups[i].Median != groups[j].Median {
@@ -223,7 +235,153 @@ func Build(g *schema.Graph, bandCount int) *Architecture {
 		Hubs:    hubs,
 		Cycles:  findCycles(pkgs, deps),
 		Package: layer,
+		Splits:  splitStates,
 	}
+}
+
+// Split 是人在标注文件里定的一个自定义分组：一组明确列出来的包，不从属于哪个目录。
+type Split struct {
+	Name     string
+	Packages []string
+}
+
+// SplitState 是一个自定义分组套用之后的状态。
+type SplitState struct {
+	Name string `json:"name"`
+	Path string `json:"path"`
+	// Packages 是现在在组里的包。
+	Packages []string `json:"packages"`
+	// Missing 是列了但没生效的包：仓库里已经没有它（删除、改名、挪走），
+	// 或者它被写在了排在前面的另一个分组里。页面据此提醒人把它移除。
+	Missing []string `json:"missing,omitempty"`
+	// Origins 是这个分组的「来源」：它的包原来所在的模块（模块路径）。
+	// 自定义分组是凭空建的，看图的人会丢掉「这些包是从哪儿抽出来的」，页面选中它时用点线连到来源。
+	Origins []string `json:"origins,omitempty"`
+}
+
+// SplitPath 是自定义分组的模块路径：名字前面加 #。
+//
+// 目录模块的路径是目录，自动拆出来的片是「目录#编号」，自定义分组没有目录，就是「#名字」，三种不会撞。
+// 标注文件里用它当键存这个分组的职责和备注（annotate.SplitKey 是同一个写法）。
+func SplitPath(name string) string { return "#" + name }
+
+// carveSplits 套用自定义分组：把列出来的包从各自所在的模块里抠出来，组成新模块。
+//
+// 排在自动拆分之前，所以自动拆分看到的就是「剩下的包」，不需要事后再去动它拆出来的片；
+// 新来的包不在任何列表里，照常走自动拆分，不会自己钻进自定义分组。
+//
+// 一个包都没生效的分组不进图（没有包就没有层，画不出来），但仍然出现在返回的状态里，页面据此提醒。
+// 分组按名字排序后依次套用，同一个包被写进两个分组时归排在前的那个，结果不取决于标注文件里键的先后。
+func carveSplits(groups []Group, splits []Split, byPath map[string]schema.Node, layer map[string]int) ([]Group, []SplitState) {
+	if len(splits) == 0 {
+		return groups, nil
+	}
+	owner := make(map[string]int)
+	for i, g := range groups {
+		for _, p := range g.Packages {
+			owner[p] = i
+		}
+	}
+	ordered := append([]Split(nil), splits...)
+	sort.Slice(ordered, func(i, j int) bool { return ordered[i].Name < ordered[j].Name })
+
+	taken := make(map[string]bool)
+	states := make([]SplitState, 0, len(ordered))
+	for _, s := range ordered {
+		st := SplitState{Name: s.Name, Path: SplitPath(s.Name)}
+		seen := make(map[string]bool)
+		for _, p := range s.Packages {
+			if seen[p] {
+				continue // 同一个分组里写了两遍，只算一次
+			}
+			if _, ok := byPath[p]; !ok || taken[p] {
+				st.Missing = append(st.Missing, p)
+				continue
+			}
+			seen[p] = true
+			taken[p] = true
+			if i, ok := owner[p]; ok {
+				if j := slices.Index(groups[i].Packages, p); j >= 0 {
+					groups[i].Packages = slices.Delete(groups[i].Packages, j, j+1)
+				}
+			}
+			st.Packages = append(st.Packages, p)
+		}
+		if len(st.Packages) > 0 {
+			sort.Strings(st.Packages)
+			minL, maxL := layerRange(st.Packages, layer)
+			groups = append(groups, Group{
+				Path: st.Path, Name: s.Name, Display: s.Name, Packages: st.Packages,
+				Min: minL, Max: maxL, Median: medianOf(st.Packages, layer),
+				Manual: true,
+			})
+		}
+		// 没有包的分组，包列表给空数组而不是 null：页面和读 JSON 的程序直接取长度就行
+		if st.Packages == nil {
+			st.Packages = []string{}
+		}
+		states = append(states, st)
+	}
+
+	// 被抠空的模块去掉；被抠走包的模块重算层范围和中位层，后面自动拆分按新的范围判断
+	out := make([]Group, 0, len(groups))
+	for _, g := range groups {
+		if len(g.Packages) == 0 {
+			continue
+		}
+		if !g.Manual {
+			g.Min, g.Max = layerRange(g.Packages, layer)
+			g.Median = medianOf(g.Packages, layer)
+		}
+		out = append(out, g)
+	}
+	return out, states
+}
+
+// withOrigins 给每个自定义分组算出「来源」：它的包原来所属的目录模块，现在在图上是哪个框。
+//
+// 目录模块用 groupKeyOf（分组路径的前两段），和自动分组一个口径。一个目录模块可能被自动拆成好几片，
+// 每一片都连一根线会糊成一团（实测一个分组连出 14 根），所以每个来源只连一根：连到剩下的包最多的那一片，
+// 也就是那个目录现在的主体。整个目录模块的包都进了自定义分组的，图上已经没有它，就不连。
+func withOrigins(states []SplitState, groups []Group, byPath map[string]schema.Node) []SplitState {
+	if len(states) == 0 {
+		return states
+	}
+	// 自动分出来的每个模块里，各个目录模块各有几个包
+	perRoot := make(map[string]map[string]int)
+	for _, g := range groups {
+		if g.Manual {
+			continue
+		}
+		roots := make(map[string]int)
+		for _, p := range g.Packages {
+			if n, ok := byPath[p]; ok {
+				roots[groupKeyOf(n.Group)]++
+			}
+		}
+		perRoot[g.Path] = roots
+	}
+	for i := range states {
+		roots := make(map[string]bool)
+		for _, p := range states[i].Packages {
+			if n, ok := byPath[p]; ok {
+				roots[groupKeyOf(n.Group)] = true
+			}
+		}
+		for root := range roots {
+			best, bestN := "", 0
+			for path, rc := range perRoot {
+				if n := rc[root]; n > bestN || (n == bestN && n > 0 && path < best) {
+					best, bestN = path, n
+				}
+			}
+			if bestN > 0 {
+				states[i].Origins = append(states[i].Origins, best)
+			}
+		}
+		sort.Strings(states[i].Origins)
+	}
+	return states
 }
 
 // groupEdges 把包级依赖聚合成组级依赖。
@@ -372,10 +530,11 @@ const spanThreshold = 2
 //
 // 不限包数。之前有个「只拆包少的组」的门槛，但那会让大组里的异质包被藏起来，
 // 违反了「有互引就拆」的原则。包多只是拆出来的组多，不是不拆的理由。
+// 自定义分组不拆：它的包是人指定的，跨多少层都是人的决定，图上照实画。
 func splitWideGroups(groups []Group, layer map[string]int) []Group {
 	out := make([]Group, 0, len(groups)+4)
 	for _, g := range groups {
-		if g.Max-g.Min <= spanThreshold {
+		if g.Manual || g.Max-g.Min <= spanThreshold {
 			out = append(out, g)
 			continue
 		}
@@ -465,6 +624,15 @@ func splitReverseDeps(groups []Group, deps map[string][]string, layer map[string
 
 // extractImporters 把 src 组里「依赖 target 组」的包拆成一个新组。
 func extractImporters(groups []Group, src, target string, deps map[string][]string, layer map[string]int) []Group {
+	// 自定义分组是人定的，自动拆分不动它。对面的组照拆：依赖它的那些包层号比兄弟高，留在一起会把整组拉高
+	for _, g := range groups {
+		if g.Path == src {
+			if g.Manual {
+				return groups
+			}
+			break
+		}
+	}
 	tgt := map[string]bool{}
 	for _, g := range groups {
 		if g.Path == target {

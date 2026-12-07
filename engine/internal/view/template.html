@@ -18,6 +18,7 @@
     --edge: #c8c8c3;
     --edge-hot: #e8a45c;
     --cycle: #c0392b;
+    --pin: #1e9e6a;
   }
   * { box-sizing: border-box; }
   html, body { height: 100%; }
@@ -247,6 +248,49 @@
   }
   .row:hover .go, .row.hover .go, .row.sel .go { color: #1c4f86; background: #dbe7f5; border-color: #9dc0e8; }
   .row.sel { background: #eef4fb; border-radius: 3px; }
+  /* 包行尾的「＋」：把这个包加到一个自定义分组；「移除」：把它从自定义分组里拿走。
+     平时是淡淡的小字，鼠标放在这一行上才像一个按钮 */
+  .row .add, .row .rm {
+    flex: none; align-self: center; margin-left: 2px; padding: 0 6px; border-radius: 3px; cursor: pointer;
+    font: 600 12.5px/1.5 ui-monospace, monospace; background: transparent; border: 1px solid transparent;
+  }
+  .row .add { color: #9aa5b1; }
+  .row:hover .add, .row.hover .add, .row.sel .add { color: #1c4f86; background: #eef4fb; border-color: #c3d6ea; }
+  .row .rm { color: #b03a2e; }
+  .row:hover .rm { background: #fdecea; border-color: #e8b4ad; }
+  /* 列了但已经不在的包：名字更淡，带着「已不在」 */
+  .row.stale .name { color: var(--muted); }
+  .rm.wide { align-self: auto; margin: 8px 0 4px; padding: 2px 10px; border-color: #e8b4ad; background: #fff; }
+  .phead-go.danger { color: #b03a2e; margin-left: 14px; }
+  /* 「＋」点开的菜单：列出现有的自定义分组，最下面一行新建 */
+  .split-menu {
+    position: fixed; z-index: 60; width: 264px; max-height: 62vh; display: flex; flex-direction: column;
+    background: #fff; border: 1px solid #b7c2cf; border-radius: 8px; box-shadow: 0 6px 20px rgba(28,28,26,.18);
+    font-size: 13.5px; overflow: hidden;
+  }
+  .sm-title { padding: 9px 12px 7px; color: var(--muted); border-bottom: 1px solid var(--line); }
+  .sm-title b { color: var(--text); font-family: ui-monospace, monospace; }
+  .sm-list { overflow-y: auto; padding: 4px 0; }
+  .sm-item { display: flex; align-items: baseline; gap: 8px; padding: 6px 12px; cursor: pointer; }
+  .sm-item:hover { background: #e6effa; color: #2c5f94; }
+  .sm-count { margin-left: auto; color: var(--muted); font-size: 12.5px; }
+  .sm-new { display: flex; gap: 6px; padding: 8px 10px; border-top: 1px solid var(--line); }
+  .sm-new input {
+    flex: 1 1 auto; min-width: 0; padding: 5px 8px; border: 1px solid #b7c2cf; border-radius: 5px;
+    font: 13.5px/1.4 -apple-system, "PingFang SC", system-ui, sans-serif; color: var(--text);
+  }
+  .sm-new button {
+    flex: none; padding: 0 10px; border: none; border-radius: 5px; background: #2c5f94; color: #fff; cursor: pointer;
+    font: 600 13px/1.2 -apple-system, "PingFang SC", system-ui, sans-serif;
+  }
+  .sm-new button:hover { background: #1c4f86; }
+  /* 操作结果的一句提示，出现在页面底部中间，一秒多以后淡掉 */
+  #toast {
+    position: fixed; left: 50%; bottom: 28px; z-index: 70; transform: translate(-50%, 8px);
+    padding: 7px 14px; border-radius: 6px; background: #1c1c1a; color: #fff; font-size: 13.5px;
+    opacity: 0; pointer-events: none; transition: opacity .18s, transform .18s;
+  }
+  #toast.on { opacity: .92; transform: translate(-50%, 0); }
   /* 右栏里被图上选中的模块行，和包行的选中一个样子 */
   .grp-link.sel { background: #eef4fb; border-radius: 3px; }
   /* 路径优先在 / 后面断开（名字里带了 <wbr>），一段还是放不下才硬断，不再把一个词劈成两半 */
@@ -320,6 +364,28 @@
   .back-btn-svg { cursor: pointer; }
   .back-btn-svg rect { fill: #fff; stroke: var(--line); }
   .back-btn-svg text { font-size: 12px; fill: var(--text); }
+  /* 「仓库文件」：改动了、但不属于任何模块的文件（README、文档、配置）。画在架构图最上面单独一行，不占层；
+     虚线框，和实线的模块框区分开，只在有这类改动时出现。选中时和模块框一个规矩：蓝底、加粗，边框仍是虚线 */
+  .loose-svg { cursor: pointer; }
+  .loose-svg rect { fill: var(--changed); stroke: var(--changed-line); stroke-width: 1.4; stroke-dasharray: 6 4; }
+  .loose-svg:hover rect { stroke: #4a7fb5; stroke-width: 1.8; }
+  .loose-svg .grp-sub-svg { fill: #9a5b17; }
+  .loose-svg.sel rect { fill: #d6e6f7; stroke: #2c5f94; stroke-width: 2.6; }
+  .loose-svg.sel .grp-name-svg { fill: #14395e; }
+  .loose-svg.sel .grp-sub-svg { fill: #3d6b96; }
+  /* 图钉：自定义分组的标记，钉在框的左上角。绿色是图上唯一的一处绿：选中的线和框是蓝的，变更是橙的，
+     互引是红的，来源线也要用这个绿，蓝色和紫色放在一起分不清 */
+  .pin-svg circle, .pin-mark circle { fill: var(--pin); stroke: #fff; stroke-width: 1; }
+  .pin-svg .shaft, .pin-mark .shaft { stroke: var(--pin); stroke-width: 3.4; stroke-linecap: round; fill: none; }
+  .pin-svg .needle, .pin-mark .needle { stroke: var(--pin); stroke-width: 1.5; stroke-linecap: round; fill: none; }
+  .pin-mark { flex: none; }
+  /* 图钉按下去的那一下：绕自己的中心缩放、转一点角度 */
+  .pin-press { transform-box: fill-box; transform-origin: center; }
+  /* 来源线：自定义分组 → 它的包原来所在的模块。圆点连成的虚线，和依赖的实线、互引的长虚线都不一样；
+     只在选中那个自定义分组时出现 */
+  .origin-svg { fill: none; stroke: var(--pin); stroke-width: 1.8; stroke-dasharray: 0.1 6; stroke-linecap: round; opacity: .95; display: none; }
+  .origin-svg.on { display: inline; }
+  #legend .pin-mark { margin-right: 5px; }
   .actions { margin-top: 12px; }
   .actions button {
     font-size: 12px; padding: 5px 12px; border-radius: 5px; cursor: pointer;
@@ -538,6 +604,7 @@
         <span title="这次新建的包，或者这次开始引用的外部依赖"><i class="new"></i>新增</span>
         <span>箭头 = 依赖方向</span>
         <span id="legendThick" hidden>线越粗 = 涉及的包越多</span>
+        <span id="legendPin" hidden><svg class="pin-mark" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="5" cy="5" r="3.5"></circle><path class="shaft" d="M6.4 6.4 L9.6 9.6"></path><path class="needle" d="M9 9 L14 14"></path></svg>自定义分组 · 点线是它的包的来源</span>
       </div>
       <div id="hint"></div>
     </div>
@@ -579,7 +646,8 @@ const DATA = JSON.parse(document.getElementById('fathom-data').textContent);
 const len = a => (a || []).length;
 const MOD = DATA.module || '';
 const symbolsByPkg = DATA.symbols || {};
-const A = DATA.arch || { bands: [], groups: [], edges: [], hubs: [], cycles: [] };
+// A 是当前的架构图。改完自定义分组会整张换掉（见 refreshArch），所以是 let
+let A = DATA.arch || { bands: [], groups: [], edges: [], hubs: [], cycles: [] };
 
 const symbolById = new Map();
 Object.entries(symbolsByPkg).forEach(([pkg, list]) => {
@@ -615,6 +683,10 @@ fileChanges.forEach(c => {
   if (!filesByPkg.has(c.pkg)) filesByPkg.set(c.pkg, []);
   filesByPkg.get(c.pkg).push(c);
 });
+// 归不到任何包的改动：README、docs、根目录的配置这些。它们不在任何模块的目录下，没有层也没有依赖，
+// 架构图最上面单独给一行，右栏里按目录列出来。这样一次对比里改过的文件在图上一条不漏
+const looseFiles = fileChanges.filter(c => !c.pkg).slice().sort((a, b) => a.path.localeCompare(b.path));
+const topDir = p => { const i = p.indexOf('/'); return i < 0 ? '根目录' : p.slice(0, i); };
 // 本次改过的符号，按节点 ID 记，符号胶囊据此标橙
 const changedSym = new Set();
 changedPkg.forEach(p => {
@@ -650,12 +722,19 @@ function badgeHTML(p) {
   return text ? `<span class="badge${text === '新增' ? ' new' : ''}">${esc(text)}</span>` : '';
 }
 
-(A.groups || []).forEach(g => {
-  g.changed = (g.packages || []).filter(p => pkgChanged(p)).length;
-});
 // 包 -> 所属模块，聚焦视图按这个分组
 const moduleOfPkg = new Map();
-(A.groups || []).forEach(g => (g.packages || []).forEach(p => moduleOfPkg.set(p, g)));
+// 架构图上从包推出来的两样：每个模块里有几个包改了、每个包属于哪个模块。
+// 图换了（改完自定义分组）要跟着重算，所以收在一个函数里
+function adoptArch(na) {
+  A = na;
+  (A.groups || []).forEach(g => {
+    g.changed = (g.packages || []).filter(p => pkgChanged(p)).length;
+  });
+  moduleOfPkg.clear();
+  (A.groups || []).forEach(g => (g.packages || []).forEach(p => moduleOfPkg.set(p, g)));
+}
+adoptArch(A);
 
 // 相对模块的短路径
 function rel(pkg) {
@@ -680,6 +759,13 @@ const viewed = { pkg: null, box: null };
 let trail = (history.state && history.state.trail) || [];
 let restoring = false;         // 正在按浏览器的前进/后退恢复页面：这时不能再往历史里压
 let panelGroup = null;         // 右栏此刻展示的是哪个模块的详情
+// 「仓库文件」不是模块：没有包、没有上下游，不进 A.groups（不然「N 个模块」会多算一个）。
+// 但在架构页上它和模块一个待遇：能选中、选中后右栏显示它的详情、地址里记成 g=(仓库文件)
+const LOOSE = { path: '(仓库文件)', label: '仓库文件', packages: [] };
+// 自定义分组的状态在 A.splits 里：每个分组现在有哪些包、哪些包列了但没生效（仓库里已经没有，或被写进了别的分组）
+const splitOf = path => (A.splits || []).find(s => s.path === path) || null;
+// 列的包都不在了的自定义分组：没有层，画不到图上，只在页头提醒
+const emptySplits = () => (A.splits || []).filter(s => !(A.groups || []).some(g => g.path === s.path));
 
 // ---------- 画布 ----------
 const svg = document.getElementById('svg');
@@ -743,9 +829,38 @@ function viewMark(x, y) {
 }
 const viewMarkHTML = `<svg class="view-mark" viewBox="0 0 15 12" width="15" height="12" aria-hidden="true" title="${VIEW_MARK_TIP}">${VIEW_MARK}</svg>`;
 
-function panelHead(type, nameHTML, path, counts) {
-  const word = type === 'grp' ? '模块' : type === 'pkg' ? '包' : '外部依赖';
-  return `<div class="phead ${type}"><div class="phead-type" title="${VIEW_MARK_TIP}">${viewMarkHTML}<span>${word}</span></div>` +
+// 图钉：自定义分组的标记，一个圆头加一截针，斜着钉在框的左上角。
+// 架构图上的框、模块视图里的框标题、右栏头部用的是同一个。绿色（--pin）和它的来源线同色
+const PIN_SHAPES = '<circle cx="5" cy="5" r="3.5"></circle><path class="shaft" d="M6.4 6.4 L9.6 9.6"></path><path class="needle" d="M9 9 L14 14"></path>';
+const PIN_TIP = '自定义分组：人定的，包是手工指定的';
+function pinMark(x, y, scale) {
+  const g = document.createElementNS(NS, 'g');
+  g.setAttribute('class', 'pin-svg');
+  g.setAttribute('transform', `translate(${x},${y}) scale(${scale})`);
+  g.setAttribute('pointer-events', 'none');
+  // 里外两层：外面这层定位，里面这层播「按下去」的动画，两者不打架
+  const press = document.createElementNS(NS, 'g');
+  press.setAttribute('class', 'pin-press');
+  press.innerHTML = PIN_SHAPES;
+  g.appendChild(press);
+  return g;
+}
+const pinMarkHTML = `<svg class="pin-mark" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" title="${PIN_TIP}">${PIN_SHAPES}</svg>`;
+// 图钉按下去的那一下：从大到小落下来，压过头再弹回原样。只给刚建好的那个分组播
+function pressPin(pin) {
+  pin.firstChild.animate([
+    { transform: 'scale(2.4) rotate(-20deg)', opacity: 0, easing: 'cubic-bezier(.2,.7,.3,1)' },
+    { transform: 'scale(.8) rotate(5deg)', opacity: 1, offset: .62, easing: 'cubic-bezier(.4,0,.6,1)' },
+    { transform: 'scale(1) rotate(0deg)', opacity: 1 },
+  ], { duration: 320 });
+}
+let justPinned = null;   // 刚建好的自定义分组的路径，它的图钉要播那一下；画完就清掉
+
+// word 是「类型」那几个字，默认按 type 取。「仓库文件」用 out 的灰色样式，但字是它自己的
+// pin 为真时，类型前面带一枚图钉（自定义分组）
+function panelHead(type, nameHTML, path, counts, word, pin) {
+  word = word || (type === 'grp' ? '模块' : type === 'pkg' ? '包' : '外部依赖');
+  return `<div class="phead ${type}"><div class="phead-type" title="${VIEW_MARK_TIP}">${viewMarkHTML}${pin ? pinMarkHTML : ''}<span>${word}</span></div>` +
     `<div class="phead-name">${nameHTML}</div><div class="phead-path">${esc(path)}</div>` +
     `<div class="counts">${counts}</div></div>`;
 }
@@ -774,6 +889,8 @@ function clearCanvas() { gLinks.innerHTML = ''; gBoxes.innerHTML = ''; }
 
 // ---------- 架构视图 ----------
 const BOX_W = 182, BOX_H = 48, BOX_GAP = 26, BAND_H = 104, PAD = 40, LABEL_W = 96;
+// 「仓库文件」那个框比模块框宽（第二行要写下「哪几个目录各几个文件」），它和第一层之间的间距也比模块之间的大
+const LOOSE_W = 460, LOOSE_ROW = BOX_H + 44;
 
 // 模块第二行写「位置 · N 包」。位置太长时从左边截，保留离它最近的几级目录，后面的统计不动。
 function whereLine(where, stat) {
@@ -793,14 +910,17 @@ function renderArch() {
     b.groups = A.groups.filter(g => g.band === b.index).sort((x, y) => x.path.localeCompare(y.path));
   });
   const maxPerBand = Math.max(...A.bands.map(b => b.groups.length));
+  // 「仓库文件」占最上面一行：框的高度加一段间距。没有这类改动时不出这一行，图和原来一模一样
+  const loose = looseFiles.length > 0;
+  const top = PAD + (loose ? LOOSE_ROW : 0);
   width = Math.max(760, LABEL_W + maxPerBand * BOX_W + (maxPerBand - 1) * BOX_GAP + PAD * 2);
-  height = Math.max(400, K * BAND_H + PAD * 2);
+  height = Math.max(400, K * BAND_H + PAD * 2 + (top - PAD));
 
   A.bands.forEach(b => {
     const n = b.groups.length;
     const total = n * BOX_W + (n - 1) * BOX_GAP;
     const x0 = LABEL_W + (width - LABEL_W - total) / 2;
-    const y = PAD + b.index * BAND_H;
+    const y = top + b.index * BAND_H;
     b.groups.forEach((g, i) => { g.x = x0 + i * (BOX_W + BOX_GAP); g.y = y; });
   });
 
@@ -808,7 +928,7 @@ function renderArch() {
   A.bands.forEach(b => {
     const t = document.createElementNS(NS, 'text');
     t.setAttribute('x', 8);
-    t.setAttribute('y', PAD + b.index * BAND_H + BOX_H / 2 + 4);
+    t.setAttribute('y', top + b.index * BAND_H + BOX_H / 2 + 4);
     t.setAttribute('class', 'band-label-svg band-edit-svg');
     t.textContent = b.label || ('第 ' + b.index + ' 层');
     t.addEventListener('click', () => editBandLabel(b, t));
@@ -832,6 +952,8 @@ function renderArch() {
     gLinks.appendChild(p);
   });
 
+  if (loose) drawLoose(PAD);
+
   // 组
   // 右栏正在显示哪个模块的详情，那个框的右上角带「查看」标记（骑在框的边上）。标记画在所有框之后，
   // 框因为没被选中变暗时它不跟着暗
@@ -850,11 +972,13 @@ function renderArch() {
 
     // 名字拆两行。没起别名时，第一行是路径的最后一段，第二行是父路径。
     // 起了别名后名字换成了人话，原来的路径只能整条放回第二行，不然看图的人不知道它在仓库的哪里。
+    // 自定义分组没有目录：第一行是它的名字，第二行写「自定义」
+    const manual = !!g.manual;
     const fullPath = g.path || '';
-    const nameText = g.label || g.display || fullPath;
+    const nameText = manual ? g.display : (g.label || g.display || fullPath);
     const slash = nameText.lastIndexOf('/');
-    const head = g.label || (slash >= 0 ? nameText.slice(slash + 1) : nameText);
-    const where = g.label ? fullPath : (slash >= 0 ? nameText.slice(0, slash) : '');
+    const head = manual ? g.display : (g.label || (slash >= 0 ? nameText.slice(slash + 1) : nameText));
+    const where = manual ? '自定义' : (g.label ? fullPath : (slash >= 0 ? nameText.slice(0, slash) : ''));
 
     const name = document.createElementNS(NS, 'text');
     name.setAttribute('x', 12);
@@ -865,6 +989,8 @@ function renderArch() {
 
     let stat = len(g.packages) + ' 包';
     if (g.changed) stat += ' · ' + g.changed + ' 变更';
+    const gone = manual ? len((splitOf(g.path) || {}).missing) : 0;
+    if (gone) stat += ' · ' + gone + ' 个包已不在';
     const sub = document.createElementNS(NS, 'text');
     sub.setAttribute('x', 12);
     sub.setAttribute('y', 36);
@@ -874,7 +1000,8 @@ function renderArch() {
 
     // 悬浮显示：起了别名的，别名和完整路径都给
     const tip = document.createElementNS(NS, 'title');
-    tip.textContent = g.label ? g.label + '\n' + fullPath : nameText;
+    tip.textContent = manual ? g.display + '\n自定义分组：包是手工指定的，不从属于哪个目录（标注里的键是 ' + fullPath + '）'
+      : (g.label ? g.label + '\n' + fullPath : nameText);
     el.appendChild(tip);
 
     // 展开箭头
@@ -899,7 +1026,88 @@ function renderArch() {
   });
   if (viewedG) gBoxes.appendChild(viewMark(viewedG.x + BOX_W - 24, viewedG.y - 7));
 
+  drawOrigins(byPath);
+  // 图钉画在所有框之后、单独一层：别的模块暗下去时它不暗，一眼能找到人钉过的那几个
+  A.groups.forEach(g => {
+    if (!g.manual) return;
+    const pin = pinMark(g.x + 6, g.y - 9, 1.15);
+    gBoxes.appendChild(pin);
+    if (justPinned === g.path) pressPin(pin);
+  });
+  justPinned = null;
+
   applyFocusArch();
+}
+
+// 架构图最上面一行：改动了、但不属于任何模块的文件。虚线框，第一行写「仓库文件 · N 个变更」，
+// 第二行按顶层目录各有多少个（docs 5 · 根目录 1），一眼能看出是文档动了还是配置动了。
+// 点它和点模块一样：选中，右栏换成它的详情。它没有上下游，选中时其余的模块和线全部变暗
+function drawLoose(y) {
+  const n = new Map();
+  looseFiles.forEach(c => { const t = topDir(c.path); n.set(t, (n.get(t) || 0) + 1); });
+  const tops = [...n.keys()].sort((a, b) => n.get(b) - n.get(a) || a.localeCompare(b));
+  const brief = tops.slice(0, 4).map(t => `${t.length > 16 ? t.slice(0, 15) + '…' : t} ${n.get(t)}`).join(' · ') + (tops.length > 4 ? ' · …' : '');
+
+  const el = document.createElementNS(NS, 'g');
+  el.setAttribute('class', 'loose-svg' + (selectedGroup === LOOSE.path ? ' sel' : ''));
+  // 和每一层的模块一样，在层区里居中（左边留给层名）
+  el.setAttribute('transform', `translate(${LABEL_W + (width - LABEL_W - LOOSE_W) / 2},${y})`);
+  const box = document.createElementNS(NS, 'rect');
+  box.setAttribute('width', LOOSE_W);
+  box.setAttribute('height', BOX_H);
+  box.setAttribute('rx', 6);
+  el.appendChild(box);
+
+  if (selectedGroup === LOOSE.path) {
+    const bar = document.createElementNS(NS, 'rect');
+    bar.setAttribute('width', 4);
+    bar.setAttribute('height', BOX_H);
+    bar.setAttribute('class', 'sel-bar-svg');
+    el.appendChild(bar);
+  }
+  svgText(el, 12, 19, 'grp-name-svg', `仓库文件 · ${looseFiles.length} 个变更`);
+  svgText(el, 12, 36, 'grp-sub-svg', `不在任何模块里 · ${brief}`);
+  svgText(el, LOOSE_W - 12, 22, 'grp-arrow-svg', '▸', 'end');
+
+  const tip = document.createElementNS(NS, 'title');
+  tip.textContent = '这些文件不在任何模块的目录下：README、文档、配置等，不参与代码依赖、不占层。点一下在右栏列出它们，点文件看 diff';
+  el.appendChild(tip);
+  gBoxes.appendChild(el);
+
+  // 右栏正在显示它的详情：框的右上角带「查看」标记，和模块框一样
+  if (panelGroup === LOOSE) el.appendChild(viewMark(LOOSE_W - 24, -7));
+}
+
+// 来源线：自定义分组 → 它的包原来所在的模块。平时不画，选中那个自定义分组时才出现（见 applyFocusArch）。
+// 它不是依赖，没有箭头；不走依赖线的锚点（框底正中），往右错开一点，和同时亮着的依赖线并行，不叠在一起
+function drawOrigins(byPath) {
+  (A.splits || []).forEach(sp => {
+    const from = byPath.get(sp.path);
+    if (!from) return;
+    // 和它同一层的来源可能有好几个，几根横线上下错开，不叠成一根
+    const row = (sp.origins || []).filter(o => { const t = byPath.get(o); return t && t.y === from.y; }).sort();
+    (sp.origins || []).forEach(o => {
+      const to = byPath.get(o);
+      if (!to) return;
+      const fx = from.x + BOX_W / 2 + 22, tx = to.x + BOX_W / 2 + 22;
+      let d;
+      if (to.y >= from.y + BOX_H) d = curve(fx, from.y + BOX_H, tx, to.y);          // 来源在下面
+      else if (to.y + BOX_H <= from.y) d = curve(fx, from.y, tx, to.y + BOX_H);     // 来源在上面
+      else {                                                                        // 同一层：横着连
+        const dy = (row.indexOf(o) - (row.length - 1) / 2) * 12;
+        const fy = from.y + BOX_H / 2 + dy, ty = to.y + BOX_H / 2 + dy;
+        d = to.x >= from.x
+          ? `M ${from.x + BOX_W} ${fy} C ${from.x + BOX_W + 40} ${fy}, ${to.x - 40} ${ty}, ${to.x} ${ty}`
+          : `M ${from.x} ${fy} C ${from.x - 40} ${fy}, ${to.x + BOX_W + 40} ${ty}, ${to.x + BOX_W} ${ty}`;
+      }
+      const p = document.createElementNS(NS, 'path');
+      p.setAttribute('d', d);
+      p.setAttribute('class', 'origin-svg');
+      p.setAttribute('data-from', sp.path);
+      p.setAttribute('data-to', o);
+      gLinks.appendChild(p);
+    });
+  });
 }
 
 function applyFocusArch() {
@@ -923,6 +1131,9 @@ function applyFocusArch() {
     el.classList.toggle('dim', !!selectedGroup && !hot);
     el.setAttribute('marker-end', bad ? 'url(#ar-bad)' : hot ? 'url(#ar-on)' : 'url(#ar)');
   });
+
+  // 来源线只在选中那个自定义分组时出现；选中的是别的模块时，图上的绿点线全部收起来
+  gLinks.querySelectorAll('.origin-svg').forEach(el => el.classList.toggle('on', !!selectedGroup && dataOf(el, 'data-from') === selectedGroup));
 }
 
 // render 只重画内容，不动视图。
@@ -933,10 +1144,12 @@ function render() {
   else renderFocus();
   // 「线越粗」只在没有汇总线的架构页上说不通，只在模块视图里显示
   document.getElementById('legendThick').hidden = mode !== 'focus';
+  // 有自定义分组时才解释图钉和来源线
+  document.getElementById('legendPin').hidden = !(A.groups || []).some(g => g.manual);
   // 操作说明跟页面走：两个页面能点的东西不一样（架构图双击进模块视图；模块视图双击上下游的框进它的视图，箭头跳走）
   document.getElementById('hint').textContent = (mode === 'focus'
     ? '操作：单击选中 · 双击上下游的框进它的视图 · ↗ 跳到对应模块'
-    : '操作：单击选中模块 · 双击进它的视图 · 点空白取消选中') + ' · 滚轮缩放 · 拖拽平移 · 右侧点文件或符号看代码';
+    : '操作：单击选中模块 · 双击进它的视图 · 点空白取消选中') + ' · 滚轮缩放 · 拖拽平移 · 右侧点文件或符号看代码 · 模块详情里点 ＋ 把包加进自定义分组';
   // 先同步历史再画面包屑：来路是同步历史时才算出来的
   if (!restoring) syncHistory();
   renderCrumb();
@@ -1019,7 +1232,10 @@ function openFromURL() {
   selectedPkg = null;
   focusGroup = null;
   const g = q.get('g') && A.groups.find(x => x.path === q.get('g'));
-  if (g) { selectedGroup = g.path; showGroup(g); } else { selectedGroup = null; showEmpty('点击一个模块看详情'); }
+  // 地址里记的也可能是「仓库文件」：这类改动还在才恢复；换了一次对比它没有了，就回到什么都没选中
+  if (g) { selectedGroup = g.path; showGroup(g); }
+  else if (q.get('g') === LOOSE.path && looseFiles.length) { selectedGroup = LOOSE.path; showLoose(); }
+  else { selectedGroup = null; showEmpty('点击一个模块看详情'); }
   render();
   fit();
   openFileFromURL(q);
@@ -1375,14 +1591,18 @@ function renderFocus() {
     // 模块名字太长时截断加省略号，全名放悬停提示里
     const full = labelOf(b.g, b.key);
     let label = full;
-    if (measureText(label, { bold: true, size: 13.5 }) > w - 68) {
-      while (label.length > 1 && measureText(label + '…', { bold: true, size: 13.5 }) > w - 68) label = label.slice(0, -1);
+    // 自定义分组的框标题带图钉，名字往右让一截
+    const pinned = !!(b.g && b.g.manual);
+    const lx = pinned ? 25 : 10;
+    if (measureText(label, { bold: true, size: 13.5 }) > w - 68 - (pinned ? 15 : 0)) {
+      while (label.length > 1 && measureText(label + '…', { bold: true, size: 13.5 }) > w - 68 - (pinned ? 15 : 0)) label = label.slice(0, -1);
       label += '…';
       const tip = document.createElementNS(NS, 'title');
       tip.textContent = full;
       g2.appendChild(tip);
     }
-    svgText(g2, 10, 18, 'focus-gname-svg', label).setAttribute('pointer-events', 'none');
+    if (pinned) g2.appendChild(pinMark(6, 4, 1));
+    svgText(g2, lx, 18, 'focus-gname-svg', label).setAttribute('pointer-events', 'none');
     svgText(g2, w - 10, 18, 'focus-gcount-svg', String(b.list.length)).setAttribute('pointer-events', 'none');
     // 右栏正在显示这个模块框的详情：标题里数字的左边带「查看」标记
     if (viewed.box === b.id) viewMarks.push([x + w - 10 - measureText(String(b.list.length), {}) - 19, b.y + 7]);
@@ -1564,23 +1784,39 @@ function showGroup(g, asContext = true) {
       placeholder="${esc(ph)}" title="点这里编辑，失焦保存到仓库">${esc(val)}</div>`;
 
   // 头部：类型、名字（可以点开改）、路径、计数
-  let html = panelHead('grp', editable('label', 'phead-name', g.label || g.display || g.path, '模块名'), g.path,
-    `${len(g.packages)} 个包 · 层 ${g.min}~${g.max} · 上游 ${g.inDegree} · 下游 ${g.outDegree}`);
+  // 自定义分组：类型那两个字换成「自定义分组」，名字仍是可改的（改的是分组的名字，见失焦保存处）
+  const manual = !!g.manual;
+  const gone = manual ? ((splitOf(g.path) || {}).missing || []) : [];
+  let html = panelHead('grp', editable('label', 'phead-name', g.label || g.display || g.path, manual ? '自定义分组的名字' : '模块名'), g.path,
+    `${len(g.packages)} 个包 · 层 ${g.min}~${g.max} · 上游 ${g.inDegree} · 下游 ${g.outDegree}` +
+    (gone.length ? ` · ${gone.length} 个包已不在` : ''), manual ? '自定义分组' : undefined, manual);
   html += editable('role', 'role', g.role || '', '一句话职责，点这里填');
   html += editable('note', 'note-box', g.note || '', '详细说明（可选）：为什么这么分、有什么坑');
   // 不在它的模块视图里时，给一个入口进到图上看；已经在里面就不用了
   if (mode !== 'focus' || !currentGroup || currentGroup.path !== g.path) {
     html += `<div class="phead-go" data-go-group="${esc(g.path)}" title="在图上看这个模块和它上下的依赖">在图上看这个模块 ↗</div>`;
   }
+  if (manual) html += `<div class="phead-go danger" data-del-split="${esc(g.display)}" title="删掉这个分组，它的包回到自动拆分的结果里；职责和备注一起删掉">删除这个分组</div>`;
 
-  // 顺序：本次变更 → 这个模块的包 → 上游 → 下游
+  // 自定义分组里的包行带「移除」而不是「＋」
+  const own = list => list.slice().sort().map(p => pkgRow(p, escPath(rel(p)), false, g.display)).join('');
+
+  // 顺序：本次变更 → 已不在的包 → 这个模块的包 → 上游 → 下游
   if (ch.length) {
-    html += blk(`本次变更`, `${ch.length} 个包`, pkgRows(ch), true, 'file', 'group:changes');
+    html += blk(`本次变更`, `${ch.length} 个包`, manual ? own(ch) : pkgRows(ch), true, 'file', 'group:changes');
+  }
+  if (gone.length) {
+    let inner = '';
+    gone.forEach(p => {
+      inner += `<div class="row stale" title="${esc(p)}"><span class="mark del">−</span><span class="kind pkg">包</span><span class="name">${escPath(rel(p))}</span><span class="note">已不在</span><span class="rm" data-rm="${esc(g.display)}" data-pkg="${esc(p)}" title="从分组里移走这一行，移走后不再提示">移除</span></div>`;
+    });
+    inner += `<div class="row-gap">仓库里已经没有这些包（删除、改名、挪到别处），或者它们被写进了另一个自定义分组。</div>`;
+    html += blk(`已不在的包`, `${gone.length} 个`, inner, true, 'pkg', 'split:missing');
   }
   // 这个模块的包。在模块视图里看的是一个上下游的模块时，分「和当前模块有依赖的」「没有的」两段打平列全名；
   // 其它情况（当前模块自己、架构页）按目录分组列短名
   const asSide = mode === 'focus' && currentGroup && currentGroup.path !== g.path;
-  html += sec('group:pkgs', `这个模块的包`, `${len(g.packages)} 个`, asSide ? sidePkgRows(g) : pkgRows(g.packages || []), 'block important', 'pkg');
+  html += sec('group:pkgs', `这个模块的包`, `${len(g.packages)} 个`, asSide ? sidePkgRows(g) : (manual ? own(g.packages || []) : pkgRows(g.packages || [])), 'block important', 'pkg');
 
   // 上下游的模块每一行：点名字是在图上选中那个模块框（图上没有它的框就不动），点行尾的箭头进到它的视图
   const edgeBlock = (title, arr, mark, pick, side) => {
@@ -1603,10 +1839,14 @@ function showGroup(g, asContext = true) {
 }
 
 // 右栏里的一行包。点名字是在图上选中它，点行尾的「↗」才是进到它所在的模块。
-// far：这个包和当前模块没有依赖（看一个上下游模块的详情时才有），整行更淡
-function pkgRow(p, nameHTML, far) {
+// far：这个包和当前模块没有依赖（看一个上下游模块的详情时才有），整行更淡。
+// rm 是一个自定义分组的名字：给了，行尾就是「移除」（把它从这个分组里拿走）；没给就是「＋」（加到一个自定义分组）
+function pkgRow(p, nameHTML, far, rm) {
   const c = pkgChanged(p);
-  return `<div class="row pkg-pick${far ? ' far' : ''}${c ? ' orphan' : ''}${p === selectedPkg ? ' sel' : ''}" data-pkg="${esc(p)}" title="${esc(p)}"><span class="mark${c ? ' mod' : ''}">${c ? '●' : '·'}</span><span class="kind pkg">包</span><span class="name">${nameHTML}</span>${c ? badgeHTML(p) : ''}${goTag(p)}</div>`;
+  const tail = rm
+    ? `<span class="rm" data-rm="${esc(rm)}" data-pkg="${esc(p)}" title="从「${esc(rm)}」里移走">移除</span>`
+    : `<span class="add" title="加到一个自定义分组（可以跨模块挑包）">＋</span>`;
+  return `<div class="row pkg-pick${far ? ' far' : ''}${c ? ' orphan' : ''}${p === selectedPkg ? ' sel' : ''}" data-pkg="${esc(p)}" title="${esc(p)}"><span class="mark${c ? ' mod' : ''}">${c ? '●' : '·'}</span><span class="kind pkg">包</span><span class="name">${nameHTML}</span>${c ? badgeHTML(p) : ''}${tail}${goTag(p)}</div>`;
 }
 // 包列表：打平列全名，和图上的写法一致。「本次变更」和「这个模块的包」共用。
 // 原来按目录分组、目录头下面放短名，和图上、和上下游模块详情里的写法都不一样
@@ -1720,14 +1960,7 @@ function changeBlock(fs, d) {
   let inner = '';
   if (fs.length) {
     inner += `<div class="sub-head">文件 · ${fs.length}</div>`;
-    fs.slice().sort((a, b) => a.path.localeCompare(b.path)).forEach(c => {
-      const mark = c.status === 'A' ? ['add', '+'] : c.status === 'D' ? ['del', '−'] : ['mod', '~'];
-      const num = c.add < 0 ? '二进制'
-        : c.status === 'A' ? `+${c.add}`
-        : c.status === 'D' ? `−${c.del}`
-        : `+${c.add} −${c.del}`;
-      inner += `<div class="row chg" data-file="${esc(c.path)}" title="${esc(c.path)}"><span class="mark ${mark[0]}">${mark[1]}</span><span class="kind file">文件</span><span class="name">${esc(baseName(c.path))}</span><span class="note">${num}</span></div>`;
-    });
+    fs.slice().sort((a, b) => a.path.localeCompare(b.path)).forEach(c => { inner += fileChangeRow(c); });
   }
   const rows = [];
   // Go 的空切片序列化出来是 null，不能直接 forEach
@@ -1746,6 +1979,47 @@ function changeBlock(fs, d) {
     });
   }
   return blk(`本次变更`, `${fs.length} 个文件 · ${rows.length} 个符号`, inner, true, 'file', 'pkg:changes');
+}
+
+// 「本次变更」里的一行文件：点开看整个文件的 diff。包的详情和「仓库文件」共用。
+// 删除的文件带着 side=old：新版本里它已经没有了，源码那一栏读基线版本
+// name 不给就是文件名；「仓库文件」里同一个目录下会有同名文件，那里给的是去掉目录头以后的路径
+function fileChangeRow(c, name) {
+  const mark = c.status === 'A' ? ['add', '+'] : c.status === 'D' ? ['del', '−'] : ['mod', '~'];
+  const num = c.add < 0 ? '二进制'
+    : c.status === 'A' ? `+${c.add}`
+    : c.status === 'D' ? `−${c.del}`
+    : `+${c.add} −${c.del}`;
+  const tip = c.status === 'D' ? '点开看 diff，源码显示的是删除之前的版本' : '点开看 diff';
+  return `<div class="row chg" data-file="${esc(c.path)}"${c.status === 'D' ? ' data-side="old"' : ''} title="${esc(c.path)} · ${tip}"><span class="mark ${mark[0]}">${mark[1]}</span><span class="kind file">文件</span><span class="name">${name || esc(baseName(c.path))}</span><span class="note">${num}</span></div>`;
+}
+
+// 「仓库文件」的详情：归不到任何模块的改动，按顶层目录分组，文件多的目录排前面。点一行开 diff。
+// 它不是模块：没有上下游、名字不可改、没有模块视图，所以头部只有名字和一句说明
+function showLoose() {
+  const byTop = new Map();
+  looseFiles.forEach(c => {
+    const t = topDir(c.path);
+    if (!byTop.has(t)) byTop.set(t, []);
+    byTop.get(t).push(c);
+  });
+  const tops = [...byTop.keys()].sort((a, b) => byTop.get(b).length - byTop.get(a).length || a.localeCompare(b));
+  let inner = '';
+  tops.forEach(t => {
+    inner += `<div class="sub-head">${esc(t)} · ${byTop.get(t).length}</div>`;
+    byTop.get(t).forEach(c => { inner += fileChangeRow(c, escPath(t === '根目录' ? c.path : c.path.slice(t.length + 1))); });
+  });
+  panel.innerHTML = panelHead('out', '仓库文件', '不属于任何模块', `${looseFiles.length} 个文件有改动 · 不参与代码依赖，不占层`, '文件') +
+    blk(`本次变更`, `${looseFiles.length} 个文件`, inner, true, 'file', 'loose:changes');
+  panelGroup = LOOSE;
+  markActive();
+}
+
+// 架构图上点「仓库文件」：和点模块一个规矩，选中它，右栏换成它的详情
+function selectLoose() {
+  selectedGroup = LOOSE.path;
+  showLoose();
+  render();
 }
 
 function chgNote(x) {
@@ -1782,6 +2056,9 @@ gBoxes.addEventListener('click', ev => {
 
   const pkgEl = ev.target.closest('.pkg');
   if (pkgEl) { goPkg(pkgEl.dataset.pkg); return; }
+
+  // 「仓库文件」：和点模块一个规矩，选中它并看它的详情
+  if (ev.target.closest('.loose-svg')) { selectLoose(); return; }
 
   const grpEl = ev.target.closest('.grp-svg');
   if (grpEl) {
@@ -1858,7 +2135,7 @@ stage.addEventListener('mousedown', ev => {
   // 层名也要排除：松手时重画会把文字元素换掉，click 就落空了
   if (ev.target.closest('.grp-svg') || ev.target.closest('.pkg') || ev.target.closest('.back-btn-svg') ||
       ev.target.closest('.grp-tools') || ev.target.closest('.grp-rename') || ev.target.closest('.focus-group-svg') ||
-      ev.target.closest('.band-edit-svg') || ev.target.closest('.inline-edit')) return;
+      ev.target.closest('.band-edit-svg') || ev.target.closest('.inline-edit') || ev.target.closest('.loose-svg')) return;
   drag = { x: ev.clientX, y: ev.clientY, vx: view.x, vy: view.y, moved: false };
   stage.classList.add('dragging');
 });
@@ -1970,7 +2247,7 @@ function closeGroupTools() {
 }
 // 改名：改名那个气泡从中劈开，左半圆留在原地，向右展开成胶囊（中间输入框、右边确认和取消）
 function startRename(grp) {
-  const was = grp.label || '';
+  const was = grp.manual ? grp.display : (grp.label || '');
   const g = grpTools._for;
   const edit = grpTools.querySelector('.tool-bubble');
   const pill = document.createElement('div');
@@ -1981,13 +2258,13 @@ function startRename(grp) {
   const inp = document.createElement('input');
   inp.value = was;
   inp.placeholder = grp.display || grp.path;
-  inp.title = '回车保存，Esc 取消；清空恢复默认名';
+  inp.title = grp.manual ? '回车保存，Esc 取消' : '回车保存，Esc 取消；清空恢复默认名';
   let done = false;
   const finish = save => {
     if (done) return;
     done = true;
     const v = inp.value.trim();
-    const changed = save && v !== was;
+    const changed = save && v !== was && !(grp.manual && !v);
     // 确认和取消都是把胶囊收回到那个圆气泡：收到 48 像素时正好和改名气泡一个样子，这时把它换回来。
     // 不重建气泡，也就不会再弹一遍
     const collapse = () => {
@@ -1997,6 +2274,8 @@ function startRename(grp) {
           pill.remove();
           grpRename = null;
           if (changed) {
+            // 自定义分组的名字是身份，改它走改名；图重画后气泡重建，但不要再弹一遍
+            if (grp.manual) { quietTools = true; renameSplit(grp, v); return; }
             grp.label = v;
             saveAnno('group', grp.path, v, 'label');
             quietTools = true;                      // 图重画时气泡跟着重建，但不要再弹
@@ -2179,24 +2458,32 @@ function apiUrl(path, extra) {
   Object.keys(extra || {}).forEach(k => { if (extra[k]) q.set(k, extra[k]); });
   return path + '?' + q.toString();
 }
-const sum = [];
-sum.push(`${A.groups.length} 个模块 / ${A.bands.length} 层`);
-sum.push(`${Object.values(symbolsByPkg).reduce((s, l) => s + l.length, 0)} 个符号`);
-if (len(A.cycles)) sum.push(`${A.cycles.length} 个循环依赖`);
-const bad = (A.edges || []).filter(e => e.violation).length;
-if (bad) sum.push(`${bad} 条反向依赖`);
-const mutualPairs = new Set();
-(A.edges || []).filter(e => e.mutual).forEach(e => {
-  mutualPairs.add([e.from, e.to].sort().join('|'));
-});
-if (mutualPairs.size) sum.push(`${mutualPairs.size} 对模块互相引用`);
-if (DATA.diff) {
-  const pk = A.groups.filter(g => g.changed).length;
-  sum.push(`${pk} 个模块有变更`);
-} else if (DATA.baselineError || DATA.compareError) {
-  // 基线或目标建不起来（比如那个版本还没提交过代码）：地图照常看，只是没有对比
-  sum.push('没有对比：' + (DATA.compareError || DATA.baselineError));
+// 页头那句当前页的基础信息：模块数、层数、符号数、问题数、变更数。
+// 里面有从架构图算出来的数，图换了要重算，所以收在 buildSum 里
+let sum = [];
+function buildSum() {
+  sum = [];
+  sum.push(`${A.groups.length} 个模块 / ${A.bands.length} 层`);
+  sum.push(`${Object.values(symbolsByPkg).reduce((s, l) => s + l.length, 0)} 个符号`);
+  if (len(A.cycles)) sum.push(`${A.cycles.length} 个循环依赖`);
+  const bad = (A.edges || []).filter(e => e.violation).length;
+  if (bad) sum.push(`${bad} 条反向依赖`);
+  const mutualPairs = new Set();
+  (A.edges || []).filter(e => e.mutual).forEach(e => {
+    mutualPairs.add([e.from, e.to].sort().join('|'));
+  });
+  if (mutualPairs.size) sum.push(`${mutualPairs.size} 对模块互相引用`);
+  if (DATA.diff) {
+    const pk = A.groups.filter(g => g.changed).length;
+    sum.push(`${pk} 个模块有变更`);
+    // 归不到任何模块的文件（README、文档、配置）单独算一句，对应图上最上面那一行
+    if (looseFiles.length) sum.push(`另有 ${looseFiles.length} 个文件不在模块里`);
+  } else if (DATA.baselineError || DATA.compareError) {
+    // 基线或目标建不起来（比如那个版本还没提交过代码）：地图照常看，只是没有对比
+    sum.push('没有对比：' + (DATA.compareError || DATA.baselineError));
+  }
 }
+buildSum();
 // 谁跟谁比不在这里写：两个下拉框就是答案；HEAD、分叉点是什么放在目标下拉框的悬停提示里
 if (DATA.compare && DATA.compare.text) targetSel.title = '目标：改动之后的版本。' + DATA.compare.text;
 const summaryEl = document.getElementById('summary');
@@ -2207,6 +2494,15 @@ function renderSummary() {
     : sum;
   summaryEl.textContent = parts.join(' · ');
   summaryEl.title = (DATA.compare && DATA.compare.tip) || '';
+  // 列的包都不在了的自定义分组：图上没有它，这里提一句，点开能删
+  const empties = emptySplits();
+  if (empties.length) {
+    const a = document.createElement('a');
+    a.textContent = ' ⚠ ' + empties.length + ' 个自定义分组已经空了';
+    a.title = '这些分组里列的包都不在了，图上没有它们。点这里查看、删除';
+    a.addEventListener('click', showEmptySplits);
+    summaryEl.appendChild(a);
+  }
   if (PARAMS.target) {
     const a = document.createElement('a');
     a.textContent = ' ← 改回工作区';
@@ -2239,6 +2535,12 @@ panel.addEventListener('focusout', ev => {
   const g = A.groups.find(x => x.path === el.dataset.key);
   const field = el.dataset.field || 'label';
   if (g && (g[field] || '') !== next) {
+    // 自定义分组的名字是身份：改了走改名（模块路径、标注里的键一起换），清空就是不改
+    if (g.manual && field === 'label') {
+      if (next) renameSplit(g, next).then(ok => { if (!ok) el.innerText = g.display; });
+      else el.innerText = g.display;
+      return;
+    }
     g[field] = next;
     saveAnno('group', el.dataset.key, next, field);
     // 只有改名字才影响图上的盒子
@@ -2282,7 +2584,7 @@ window.addEventListener('mouseup', () => {
 });
 
 // ---------- 语法高亮 ----------
-// 按插件报的语言名（DATA.lang）挑一套规则，用一个大正则按顺序切词：注释、字符串、关键字、字面量、内建、类型、数字、函数调用。
+// 给文件挑一套规则（go / ts / java），用一个大正则按顺序切词：注释、字符串、关键字、字面量、内建、类型、数字、函数调用。
 // 逐行处理，不管跨行的块注释和模板字符串——读代码够用，不值得为它引几百 K 的高亮库。
 // 规则里的分组只能用 (?:...)，外层按规则顺序给每组编号，靠它知道命中的是哪一类。
 const HL_RULES = {
@@ -2324,9 +2626,15 @@ for (const lang of Object.keys(HL_RULES)) {
     cls: HL_RULES[lang].map(r => r[0]),
   };
 }
+// 按文件的扩展名挑规则，不按仓库的语言。仓库里不只有插件解析的那一种代码：Go 仓库里有模板、Markdown、脚本，
+// 拿 Go 的规则去高亮它们只会出一堆莫名其妙的颜色。认不出的扩展名（Makefile、Dockerfile、.md）不高亮
+const EXT_LANG = { go: 'go', java: 'java', ts: 'ts', tsx: 'ts', mts: 'ts', cts: 'ts', js: 'ts', jsx: 'ts', mjs: 'ts', cjs: 'ts' };
+function hlLang(file) {
+  return HL[EXT_LANG[file.slice(file.lastIndexOf('.') + 1).toLowerCase()]] || '';
+}
 // diff 行的第一个字符是 +、- 或空格，代码从第二个字符起；头尾的元信息行不高亮
 function codePart(l, cls) {
-  return (cls === 'add' || cls === 'del' || cls === 'ctx') && l.length ? esc(l[0]) + highlight(l.slice(1), LANG) : esc(l);
+  return (cls === 'add' || cls === 'del' || cls === 'ctx') && l.length ? esc(l[0]) + highlight(l.slice(1), hlLang(code && code.file)) : esc(l);
 }
 function highlight(line, lang) {
   const h = HL[lang];
@@ -2344,8 +2652,6 @@ function highlight(line, lang) {
   if (last < line.length) out += esc(line.slice(last));
   return out;
 }
-const LANG = (DATA.lang || '').toLowerCase();
-
 // ---------- 文件窗口 ----------
 // 打开文件时地图让位：左边看文件，右边详情列表当目录；关掉地图原样回来。
 // 有文本改动的文件分成两栏并排：左源码右 diff。两栏长度不一样，不做滚动联动
@@ -2419,16 +2725,19 @@ async function renderFile() {
   renderCrumb();
   const mine = ++codeSeq;
   const c = code;
-  const hasDiff = fileChangeSet.has(c.file);
+  // 二进制文件（图片、字体…）没有可读的文本：源码和 diff 都不取，只说明一句
+  const binary = (fileChanges.find(x => x.path === c.file) || { add: 0 }).add < 0;
+  const hasDiff = fileChangeSet.has(c.file) && !binary;
   diffCol.classList.toggle('on', hasDiff);
   colSplit.classList.toggle('on', hasDiff);
   codeTitle.textContent = c.file;
   codeTitle.title = c.file;
   renderHeads(hasDiff);
-  srcBody.textContent = '加载中…';
+  srcBody.innerHTML = binary ? '<div class="empty-diff">二进制文件，没有可以显示的文本，也没有文本对比。</div>' : '加载中…';
   if (hasDiff) diffBody.textContent = '加载中…';
   markActive();
 
+  if (binary) return;
   const get = url => fetch(url).then(r => { if (!r.ok) throw new Error(r.text()); return r.text(); });
   get(apiUrl('/api/file', { path: c.file, ref: c.ref, target: DATA.targetRef }))
     .then(t => { if (mine === codeSeq) renderSrc(t); },
@@ -2443,7 +2752,7 @@ async function renderFile() {
 function renderSrc(text) {
   srcBody.innerHTML = text.split('\n').map((l, i) => {
     const n = i + 1;
-    return `<div class="dl${n === code.line ? ' hl' : ''}" data-line="${n}"><span class="ln">${n}</span>${highlight(l, LANG)}</div>`;
+    return `<div class="dl${n === code.line ? ' hl' : ''}" data-line="${n}"><span class="ln">${n}</span>${highlight(l, hlLang(code.file))}</div>`;
   }).join('');
   const hl = srcBody.querySelector('.hl');
   // 等一帧再算：刚换完内容时容器高度还没定下来
@@ -2543,7 +2852,8 @@ function markActive() {
   const f = CSS.escape(code.file);
   let row = code.line && panel.querySelector(`.row.chg[data-file="${f}"][data-line="${code.line}"]`);
   if (!row && code.line) row = panel.querySelector(`.chip[data-file="${f}"][data-line="${code.line}"]`);
-  if (!row) row = panel.querySelector(`.row.chg[data-file="${f}"]:not([data-side])`);
+  // 文件行没有行号（符号行一定有 data-line，哪怕是 0）。删除的文件行带着 data-side=old，不能拿它当判据
+  if (!row) row = panel.querySelector(`.row.chg[data-file="${f}"]:not([data-line])`);
   if (!row) return;
   row.classList.add('active');
   const r = row.getBoundingClientRect(), pr = asideEl.getBoundingClientRect();
@@ -2582,6 +2892,15 @@ panel.addEventListener('click', ev => {
     const box = head.parentElement;
     box.classList.toggle('folded');
     foldState.set(box.dataset.sec, box.classList.contains('folded'));
+    return;
+  }
+  // 自定义分组的三个操作：「＋」把包加进一个分组，「移除」把它从分组里拿走，删除整个分组
+  const add = ev.target.closest('.add');
+  if (add) { openSplitMenu(add, dataOf(add.closest('[data-pkg]'), 'data-pkg')); return; }
+  const rm = ev.target.closest('.rm');
+  if (rm) {
+    if (rm.dataset.delSplit) { deleteSplit(rm.dataset.delSplit); return; }
+    removeFromSplit(rm.dataset.rm, rm.dataset.pkg);
     return;
   }
   const chg = ev.target.closest('.chg');
@@ -2803,6 +3122,179 @@ function fitFocus() {
 }
 
 
+
+// ---------- 图和右栏互相指认 ----------
+// ---------- 自定义分组 ----------
+// 自定义分组是人定的：一组明确列出来的包，不从属于哪个目录，可以跨模块挑。
+// 定义写在仓库的 .fathom/architecture.yaml 里（splits），图是服务端按它重新算的。
+// 入口是包行尾的「＋」：点开一个小菜单，列着现有的分组，最下面一行新建。
+
+// 改一处自定义分组。成功返回 true；失败只提示，页面不动
+async function splitCall(body) {
+  try {
+    const res = await fetch(apiUrl('/api/annotate'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(Object.assign({ kind: 'split' }, body))
+    });
+    if (!res.ok) throw new Error(await res.text());
+    return true;
+  } catch (e) {
+    alert('保存失败：' + e.message + '\n（需要用 fathomctl serve 打开）');
+    return false;
+  }
+}
+
+// 改完自定义分组，向服务端要一张新的架构图换上。不整页刷新：缩放、平移、右栏正在看的东西都还在。
+// 图上引用的模块对象换成新图里同路径的那个。正在看的模块没有了（它的包被抠光了，或者就是这个分组被删了），退回架构图
+async function refreshArch() {
+  let na;
+  try {
+    const q = new URLSearchParams({ repo: repoPath, base: PARAMS.base || '', target: PARAMS.target || '' });
+    const res = await fetch('/api/arch?' + q.toString());
+    if (!res.ok) throw new Error(await res.text());
+    na = (await res.json()).arch;
+  } catch (e) {
+    alert('刷新架构图失败：' + e.message);
+    return;
+  }
+  const oldSel = selectedPkg;
+  adoptArch(na);
+  buildSum();
+  const same = g => g && A.groups.find(x => x.path === g.path) || null;
+  currentGroup = same(currentGroup);
+  panelGroup = panelGroup === LOOSE ? LOOSE : same(panelGroup);
+  if (mode === 'focus' && !currentGroup) {
+    mode = 'arch';
+    selectedPkg = null; focusGroup = null; viewed.pkg = null; viewed.box = null; selectedGroup = null;
+  } else if (mode === 'focus') {
+    // 选中的包被加进了别的分组：当前模块里已经没有它，改成选中模块本身
+    if (oldSel && !(currentGroup.packages || []).includes(oldSel)) {
+      selectedPkg = null; focusGroup = 'mid'; viewed.pkg = null; viewed.box = 'mid';
+    }
+    selectedGroup = currentGroup.path;
+  } else if (selectedGroup && selectedGroup !== LOOSE.path && !A.groups.some(g => g.path === selectedGroup)) {
+    selectedGroup = null;
+  }
+  render();
+  if (mode === 'arch') {
+    if (panelGroup === LOOSE) showLoose();
+    else if (panelGroup) showGroup(panelGroup);
+    else showEmpty('点击一个模块看详情');
+  } else {
+    showViewed();
+  }
+}
+
+async function addToSplit(name, pkg) {
+  const isNew = !(A.splits || []).some(s => s.name === name);
+  if (!(await splitCall({ action: 'add', name, pkg }))) return;
+  // 新建的分组：图上第一次出现时，图钉播一下按下去
+  if (isNew) justPinned = '#' + name;
+  await refreshArch();
+  toast(`已加到「${name}」`);
+}
+
+async function removeFromSplit(name, pkg) {
+  if (!(await splitCall({ action: 'remove', name, pkg }))) return;
+  await refreshArch();
+  toast(`已从「${name}」移走`);
+}
+
+async function deleteSplit(name) {
+  if (!confirm(`删除自定义分组「${name}」？\n它的包会回到自动拆分的结果里，职责和备注一起删掉。`)) return;
+  if (!(await splitCall({ action: 'delete', name }))) return;
+  await refreshArch();
+  toast(`已删除「${name}」`);
+}
+
+// 给自定义分组改名。名字是身份的一部分（模块路径是 #名字），所以地址里的选中、正在看的那个模块都要跟着换
+async function renameSplit(grp, name) {
+  const oldPath = grp.path, newPath = '#' + name;
+  if (!(await splitCall({ action: 'rename', name: oldPath.slice(1), to: name }))) return false;
+  grp.path = newPath; grp.name = name; grp.display = name;
+  if (selectedGroup === oldPath) selectedGroup = newPath;
+  await refreshArch();
+  return true;
+}
+
+// 空了的自定义分组：列的包都不在了，图上没有它。列出它的包，每一行可以删掉整个分组
+function showEmptySplits() {
+  const list = emptySplits();
+  let inner = '';
+  list.forEach(s => {
+    inner += `<div class="sub-head">${esc(s.name)}</div>`;
+    (s.missing || []).forEach(p => {
+      inner += `<div class="row stale" title="${esc(p)}"><span class="mark del">−</span><span class="kind pkg">包</span><span class="name">${escPath(rel(p))}</span><span class="note">已不在</span></div>`;
+    });
+    inner += `<div class="row"><span class="rm wide" data-del-split="${esc(s.name)}" title="删掉这个分组和它的职责、备注">删除「${esc(s.name)}」</span></div>`;
+  });
+  panel.innerHTML = panelHead('grp', '空了的自定义分组', '列的包都不在了，图上没有它们', `${list.length} 个分组`, '自定义分组', true) +
+    blk(`哪些包不在了`, `${list.length} 个分组`, inner, true, 'grp', 'split:empty');
+  selectedGroup = null;
+  panelGroup = null;
+  render();
+}
+
+// 包行尾的「＋」点开的菜单。列出现有的自定义分组，最下面一行起个名字新建。
+// 钉在「＋」的下方、右沿对齐（右栏在页面的右边，往左展开才不会出界）
+let splitMenuEl = null;
+function closeSplitMenu() {
+  if (splitMenuEl) { splitMenuEl.remove(); splitMenuEl = null; }
+}
+function openSplitMenu(anchor, pkg) {
+  closeSplitMenu();
+  const m = document.createElement('div');
+  m.className = 'split-menu';
+  m.innerHTML = `<div class="sm-title">把 <b>${esc(baseName(pkg))}</b> 加到分组</div><div class="sm-list"></div>` +
+    `<div class="sm-new"><input placeholder="新分组的名字，回车新建" maxlength="40" title="名字里不能有 / 和 #"><button type="button">新建</button></div>`;
+  const existing = (A.splits || []).slice().sort((a, b) => a.name.localeCompare(b.name));
+  const list = m.querySelector('.sm-list');
+  existing.forEach(s => {
+    const it = document.createElement('div');
+    it.className = 'sm-item';
+    it.innerHTML = `<span class="sm-name">${esc(s.name)}</span><span class="sm-count">${len(s.packages)} 包</span>`;
+    if (!len(s.packages)) it.title = '这个分组里的包都不在了；加进来它就重新出现在图上';
+    it.addEventListener('click', () => { closeSplitMenu(); addToSplit(s.name, pkg); });
+    list.appendChild(it);
+  });
+  const inp = m.querySelector('input'), btn = m.querySelector('button');
+  const create = () => {
+    const name = inp.value.trim();
+    if (!name) { inp.focus(); return; }
+    closeSplitMenu();
+    addToSplit(name, pkg);
+  };
+  btn.addEventListener('click', create);
+  inp.addEventListener('keydown', ev => {
+    if (isImeKey(ev)) return;
+    if (ev.key === 'Enter') { ev.preventDefault(); create(); }
+    else if (ev.key === 'Escape') { ev.preventDefault(); closeSplitMenu(); }
+  });
+  document.body.appendChild(m);
+  const r = anchor.getBoundingClientRect();
+  let left = r.right - m.offsetWidth;
+  if (left < 8) left = 8;
+  let top = r.bottom + 6;
+  if (top + m.offsetHeight > window.innerHeight - 8) top = Math.max(8, r.top - m.offsetHeight - 6);
+  m.style.left = left + 'px';
+  m.style.top = top + 'px';
+  splitMenuEl = m;
+  inp.focus();
+}
+// 点到菜单外面就关掉
+document.addEventListener('mousedown', ev => { if (splitMenuEl && !splitMenuEl.contains(ev.target)) closeSplitMenu(); });
+
+// 一句操作结果的提示，出现在页面底部中间，不到两秒就淡掉
+let toastTimer = 0;
+function toast(msg) {
+  let t = document.getElementById('toast');
+  if (!t) { t = document.createElement('div'); t.id = 'toast'; document.body.appendChild(t); }
+  t.textContent = msg;
+  t.classList.add('on');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('on'), 1800);
+}
 
 // ---------- 图和右栏互相指认 ----------
 // 鼠标放在图上的包、线上，或者右栏的包行上，两边的对应元素一起亮，方便对照。

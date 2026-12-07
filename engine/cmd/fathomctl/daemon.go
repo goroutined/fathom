@@ -21,9 +21,11 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/goroutined/fathom/engine/internal/store"
@@ -141,7 +143,15 @@ func runStart(args []string) {
 		}
 		o.repo = abs
 	}
-	if err := startService(os.Stdout, o, *restart, *open, currentBuild()); err != nil {
+	// 提示先攒着，事情办完再一次写出。
+	// -restart 是「先停旧的、再起新的」，中间每打一行都可能撞上已经关掉的输出管道（比如这条命令被接到了 head 上）：
+	// 进程被 SIGPIPE 结束，旧服务停了、新的没起来。攒到最后写，最坏也只是这些提示没送到
+	var out bytes.Buffer
+	err := startService(&out, o, *restart, *open, currentBuild())
+	// 写标准输出时管道已经关了，不让进程被 SIGPIPE 结束：服务这时候已经起好，不该以失败收场
+	signal.Ignore(syscall.SIGPIPE)
+	os.Stdout.Write(out.Bytes())
+	if err != nil {
 		if !errors.Is(err, errReported) {
 			fatalf("%v", err)
 		}

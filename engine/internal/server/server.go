@@ -29,6 +29,7 @@ import (
 	"github.com/goroutined/fathom/engine/internal/snapshot"
 	"github.com/goroutined/fathom/engine/internal/store"
 	"github.com/goroutined/fathom/engine/internal/view"
+	"github.com/goroutined/fathom/schema"
 )
 
 // Server 是本地的 fathom 服务，可以打开任意仓库。
@@ -82,6 +83,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/file", s.file)
 	mux.HandleFunc("/api/diff", s.diff)
 	mux.HandleFunc("/api/annotate", s.annotate)
+	mux.HandleFunc("/api/arch", s.archJSON)
 	mux.HandleFunc("/api/repo", s.repoInfo)
 	mux.HandleFunc("/api/log", s.log)
 	mux.HandleFunc("/api/listdir", s.listdir)
@@ -171,36 +173,71 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 
 	unlock := s.lock(abs)
 	defer unlock()
-	loader, err := s.loaderFor(abs)
+	ld, err := s.load(abs, base, target)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	opt := ld.opt
+	opt.Refs = baseEntries(abs, target)
+	opt.Targets = targetEntries(abs)
+	opt.Repos = repoEntries(abs)
+	opt.Compare = compareText(abs, base, target, opt.BaseRef, ld.isRepo)
+	if dir, err := store.CacheDir(); err == nil {
+		opt.Cache = view.CacheInfo{Path: dir, Size: store.HumanSize(store.DirSize(dir))}
+	}
 
-	opt := view.Options{Params: view.Params{Repo: abs, Base: base, Target: target}}
+	html, err := view.Render(abs, ld.graph, ld.diff, opt)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	// 开发期页面经常改，禁掉缓存，否则改完刷新还是旧的
+	w.Header().Set("Cache-Control", "no-store, must-revalidate")
+	fmt.Fprint(w, html)
+}
+
+// loaded 是一个仓库在一次对比下准备好的东西。
+type loaded struct {
+	graph  *schema.Graph // 地图用的图：目标版本的；没指定目标就是工作区
+	diff   *diff.Result  // 结构层面的比较；基线建不起来时为空
+	opt    view.Options  // 对比两端的信息、文件级的变更、哪个版本建不起来及原因
+	isRepo bool          // 这个目录是不是 git 仓库
+}
+
+// load 按对比的两端把图准备好。
+// 哪个版本建不起来都不算失败，原因写在 Options 里，页面照常显示，只是少一层对比。
+//
+// 页面和 /api/arch 共用。调用方负责给仓库加锁（同一个仓库同时只索引一次）。
+func (s *Server) load(abs, base, target string) (*loaded, error) {
+	loader, err := s.loaderFor(abs)
+	if err != nil {
+		return nil, err
+	}
+	ld := &loaded{opt: view.Options{Params: view.Params{Repo: abs, Base: base, Target: target}}}
+	opt := &ld.opt
 
 	// 地图永远先拿工作区的图垫底：哪个版本建不起来，页面照样能看，只是没有对比
 	wt, err := loader.Worktree(abs, false)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
+		return nil, err
 	}
-	g := wt.Graph
-	var res *diff.Result
-	isRepo := wt.Info.IsRepo
+	ld.graph = wt.Graph
+	ld.isRepo = wt.Info.IsRepo
 
-	if target != "" && isRepo {
+	if target != "" && ld.isRepo {
 		// 预判 PR：目标版本在临时 worktree 里索引，不碰工作区
 		tg, _, err := loader.AtRef(abs, target)
 		if err != nil {
 			opt.CompareError = "目标建不起来：" + versionWhy(err)
-			fmt.Fprintf(os.Stderr, "目标版本建不起来: %v\\n", err)
+			fmt.Fprintf(os.Stderr, "目标版本建不起来: %v\n", err)
 		} else {
-			g = tg
+			ld.graph = tg
 			opt.TargetRef = target
 		}
 	}
-	if isRepo && (target == "" || opt.TargetRef != "") {
+	if ld.isRepo && (target == "" || opt.TargetRef != "") {
 		fork, label, err := snapshot.Fork(abs, base, target)
 		if err != nil {
 			opt.BaselineError = "基线建不起来：" + versionWhy(err)
@@ -208,13 +245,13 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 			// 基线建不起来不该挡住页面：仓库还没提交过、或者那个版本缺 go.mod 都会走到这里。
 			// 地图和符号都还在，只是没有对比，原因写在摘要里。
 			opt.BaselineError = "基线建不起来：" + versionWhy(err)
-			fmt.Fprintf(os.Stderr, "基线建不起来: %v\\n", err)
+			fmt.Fprintf(os.Stderr, "基线建不起来: %v\n", err)
 		} else {
 			targetLabel := "工作区"
 			if target != "" {
 				targetLabel = target
 			}
-			res = diff.Compare(baseGraph, g, label, targetLabel)
+			ld.diff = diff.Compare(baseGraph, ld.graph, label, targetLabel)
 			opt.BaseRef = fork
 		}
 	}
@@ -224,26 +261,10 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 		if changes, err := git.Changes(abs, opt.BaseRef, opt.TargetRef); err == nil {
 			opt.Changes = changes
 		} else {
-			fmt.Fprintf(os.Stderr, "列变更文件失败: %v\\n", err)
+			fmt.Fprintf(os.Stderr, "列变更文件失败: %v\n", err)
 		}
 	}
-	opt.Refs = baseEntries(abs, target)
-	opt.Targets = targetEntries(abs)
-	opt.Repos = repoEntries(abs)
-	opt.Compare = compareText(abs, base, target, opt.BaseRef, isRepo)
-	if dir, err := store.CacheDir(); err == nil {
-		opt.Cache = view.CacheInfo{Path: dir, Size: store.HumanSize(store.DirSize(dir))}
-	}
-
-	html, err := view.Render(abs, g, res, opt)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	// 开发期页面经常改，禁掉缓存，否则改完刷新还是旧的
-	w.Header().Set("Cache-Control", "no-store, must-revalidate")
-	fmt.Fprint(w, html)
+	return ld, nil
 }
 
 // versionWhy 把某个版本索引失败的原因写成人话。最常见的一种：仓库还没提交过代码，
@@ -524,6 +545,12 @@ func (s *Server) annotate(w http.ResponseWriter, r *http.Request) {
 		Value string `json:"value"`
 		// 兼容只传 label 的旧写法
 		Label string `json:"label"`
+		// 自定义分组（kind 为 split）：action 是 add / remove / delete / rename；
+		// name 是分组名，pkg 是要加或移的包，to 是改名后的新名字
+		Action string `json:"action"`
+		Name   string `json:"name"`
+		Pkg    string `json:"pkg"`
+		To     string `json:"to"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, "请求格式错误", http.StatusBadRequest)
@@ -540,6 +567,8 @@ func (s *Server) annotate(w http.ResponseWriter, r *http.Request) {
 		err = annotate.SetGroupField(abs, req.Key, req.Field, value)
 	case "band":
 		err = annotate.SetBandLabel(abs, req.Key, value)
+	case "split":
+		err = splitEdit(abs, req.Action, req.Name, req.Pkg, req.To)
 	default:
 		http.Error(w, "未知的标注类型", http.StatusBadRequest)
 		return
@@ -550,6 +579,43 @@ func (s *Server) annotate(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	fmt.Fprint(w, `{"ok":true}`)
+}
+
+// splitEdit 改一处自定义分组。
+func splitEdit(repo, action, name, pkg, to string) error {
+	switch action {
+	case "add":
+		return annotate.AddSplitPackage(repo, name, pkg)
+	case "remove":
+		return annotate.RemoveSplitPackage(repo, name, pkg)
+	case "delete":
+		return annotate.DeleteSplit(repo, name)
+	case "rename":
+		return annotate.RenameSplit(repo, name, to)
+	}
+	return fmt.Errorf("未知的操作 %q，只能是 add、remove、delete、rename", action)
+}
+
+// archJSON 返回当前对比下的架构图，带着标注和自定义分组。
+//
+// 页面改完自定义分组后调它换一张新图，不用整页刷新：缩放、平移、右栏正在看的东西都还在。
+// base、target 由页面带着来，是它已经解析过启动参数的值。
+func (s *Server) archJSON(w http.ResponseWriter, r *http.Request) {
+	abs, err := s.repoOf(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	q := r.URL.Query()
+	unlock := s.lock(abs)
+	defer unlock()
+	ld, err := s.load(abs, q.Get("base"), q.Get("target"))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	d := view.Project(abs, ld.graph, nil, 5, ld.opt)
+	writeJSON(w, map[string]any{"arch": d.Arch})
 }
 
 // resolve 把相对路径解析成仓库内的绝对路径，顺手挡掉目录穿越。

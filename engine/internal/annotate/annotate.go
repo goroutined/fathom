@@ -26,9 +26,14 @@ type GroupAnno struct {
 }
 
 // File 是一份标注文件的完整结构。
+//
+// Bands 和 Groups 两级合并；Splits（自定义分组）只认仓库级的：分组是团队看图的共同口径，
+// 写在进版本库的那份文件里，个人备注文件里写了也不生效。
 type File struct {
 	Bands  map[string]string    `yaml:"bands"  json:"bands,omitempty"`
 	Groups map[string]GroupAnno `yaml:"groups" json:"groups,omitempty"`
+	// Splits 是自定义分组：名字 → 包路径列表。
+	Splits map[string][]string `yaml:"splits" json:"splits,omitempty"`
 }
 
 // Load 读取并合并仓库级和用户级标注。
@@ -37,6 +42,7 @@ func Load(repo string) (*File, error) {
 
 	if f, err := readYAML(filepath.Join(repo, ".fathom", "architecture.yaml")); err == nil && f != nil {
 		merge(out, f)
+		out.Splits = f.Splits
 	} else if err != nil && !os.IsNotExist(err) {
 		return nil, err
 	}

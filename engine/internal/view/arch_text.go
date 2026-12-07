@@ -8,14 +8,16 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/goroutined/fathom/engine/internal/annotate"
 	"github.com/goroutined/fathom/engine/internal/arch"
 	"github.com/goroutined/fathom/schema"
 )
 
 // Architecture 返回带标注的架构骨架，和页面上画的同一份。
 func Architecture(repo string, g *schema.Graph) *arch.Architecture {
-	a := arch.Build(g, 5)
-	applyAnnotations(repo, a)
+	f, _ := annotate.Load(repo)
+	a := arch.Build(g, 5, splitsOf(f))
+	applyFile(f, a)
 	return a
 }
 
@@ -118,6 +120,9 @@ func ArchitectureText(a *arch.Architecture, opt ArchTextOptions) string {
 	b.WriteString("\n模块\n")
 	for _, g := range groups {
 		label := name(g.Path)
+		if g.Manual {
+			label += "（自定义分组）"
+		}
 		if g.Label != "" && g.Label != label {
 			label = g.Label + "（" + label + "）"
 		}
@@ -207,6 +212,30 @@ func ArchitectureText(a *arch.Architecture, opt ArchTextOptions) string {
 	if len(opt.Stale) > 0 {
 		fmt.Fprintf(&b, "\n标注提醒\n  .fathom/architecture.yaml 里有 %d 个名字对不上任何模块或层：%s\n", len(opt.Stale), strings.Join(opt.Stale, "、"))
 		b.WriteString("  代码变了拆法可能跟着变；现在的键以 fathomctl arch -json 的 groups[].path 和 bands[].index 为准\n")
+	}
+
+	// 自定义分组里没生效的包：仓库里已经没有它，或者它被写进了另一个分组
+	var splitLines []string
+	for _, s := range a.Splits {
+		if len(s.Missing) == 0 {
+			continue
+		}
+		gone := make([]string, 0, len(s.Missing))
+		for _, p := range s.Missing {
+			gone = append(gone, rel(p))
+		}
+		if len(s.Packages) == 0 {
+			splitLines = append(splitLines, fmt.Sprintf("  %s：列的包都不在了，图上没有它；不打算重建就把这个分组删掉", s.Name))
+		} else {
+			splitLines = append(splitLines, fmt.Sprintf("  %s：%d 个包没生效（%s）", s.Name, len(gone), strings.Join(gone, "、")))
+		}
+	}
+	if len(splitLines) > 0 {
+		b.WriteString("\n自定义分组提醒\n")
+		for _, l := range splitLines {
+			b.WriteString(l + "\n")
+		}
+		b.WriteString("  没生效的包是仓库里已经没有的（删除、改名、挪走），或者被写进了排在前面的另一个分组；在 .fathom/architecture.yaml 的 splits 里改\n")
 	}
 
 	if opt.WithPackages {

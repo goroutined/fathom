@@ -14,6 +14,7 @@ import (
 	"fmt"
 	tmplt "html/template"
 	"io"
+	"path"
 	"sort"
 	"strings"
 
@@ -69,8 +70,11 @@ type Change struct {
 	Status string `json:"status"` // A 新增 / M 修改 / D 删除
 	Add    int    `json:"add"`    // 二进制文件为 -1
 	Del    int    `json:"del"`
-	// Pkg 是这个文件归属的包，由图里的「包包含文件」边决定；非代码文件为空。
-	// 走边而不走目录，是因为「文件在哪个目录就属于哪个包」是 Go 的规则，内核不该知道。
+	// Pkg 是这个文件归属的包，归不到任何包时为空（README、docs 这类），页面把它们单独列在「仓库文件」里。
+	//
+	// 代码文件走图里的「包包含文件」边；插件没解析的文件（模板、文档、配置，以及被删掉的代码文件）
+	// 走目录：从文件所在目录往上找，最近的包目录就是它的包。包目录是插件报的（包节点的 Position.File），
+	// 内核只认「目录是谁的」，不认「哪种文件算代码」。
 	Pkg string `json:"pkg,omitempty"`
 }
 
@@ -137,7 +141,7 @@ type Options struct {
 type Data struct {
 	Repo     string              `json:"repo"`
 	Module   string              `json:"module"`
-	Lang     string              `json:"lang,omitempty"` // 插件报的语言名，页面按它挑语法高亮规则
+	Lang     string              `json:"lang,omitempty"` // 插件报的语言名。页面的语法高亮按文件扩展名挑规则，不用它
 	Packages []Package           `json:"packages"`
 	Imports  []Import            `json:"imports"`
 	Symbols  map[string][]Symbol `json:"symbols"`
@@ -161,6 +165,8 @@ type Data struct {
 
 // Project 把整张图压成视图需要的那部分。
 func Project(repo string, g *schema.Graph, r *diff.Result, bandCount int, opt Options) *Data {
+	// 标注要先读：自定义分组参与分组计算，名字、职责、备注才是事后贴上去的
+	f, _ := annotate.Load(repo)
 	d := &Data{
 		Repo:          repo,
 		Module:        g.Module,
@@ -177,11 +183,11 @@ func Project(repo string, g *schema.Graph, r *diff.Result, bandCount int, opt Op
 		Repos:         opt.Repos,
 		Refs:          opt.Refs,
 		Cache:         opt.Cache,
-		Arch:          arch.Build(g, bandCount),
+		Arch:          arch.Build(g, bandCount, splitsOf(f)),
 	}
-	applyAnnotations(repo, d.Arch)
+	applyFile(f, d.Arch)
 
-	// 文件归哪个包：从「包 → 文件」的包含边反查
+	// 文件归哪个包：先从「包 → 文件」的包含边反查
 	pkgOfFile := map[string]string{}
 	for _, e := range g.Edges {
 		if e.Kind != schema.EdgeContains {
@@ -193,10 +199,20 @@ func Project(repo string, g *schema.Graph, r *diff.Result, bandCount int, opt Op
 			pkgOfFile[f] = p
 		}
 	}
+	dirs := pkgDirs(g)
 	for _, c := range opt.Changes {
+		// fathom 自己的标注文件不算代码变更。在页面上改一个模块名它就会变，
+		// 列出来的话每次改名地图上都多一块，看起来像代码动了
+		if strings.HasPrefix(c.Path, ".fathom/") {
+			continue
+		}
+		pkg := pkgOfFile[c.Path]
+		if pkg == "" {
+			pkg = ownerPkg(c.Path, dirs)
+		}
 		d.Changes = append(d.Changes, Change{
 			Path: c.Path, Status: c.Status, Add: c.Add, Del: c.Del,
-			Pkg: pkgOfFile[c.Path],
+			Pkg: pkg,
 		})
 	}
 
@@ -242,11 +258,60 @@ func Project(repo string, g *schema.Graph, r *diff.Result, bandCount int, opt Op
 	return d
 }
 
-// applyAnnotations 把标注覆盖层的名字和角色贴到骨架上。
+// pkgDirs 列出图里每个包的目录，键是相对仓库根的目录（斜杠分隔）。
+//
+// 外部包没有目录。根目录上的包也不列：根目录下的 README、go.mod、package.json 是整个仓库的，
+// 不是根包的，硬归过去会让一个叫「.」的模块因为改了 README 而亮起来。
+// 同一个目录出现两个包时（插件一般不会这样产）留先出现的那个，保证结果稳定。
+func pkgDirs(g *schema.Graph) map[string]string {
+	dirs := make(map[string]string)
+	for _, n := range g.Nodes {
+		if n.Kind != schema.KindPackage || n.External || n.Position.File == "" {
+			continue
+		}
+		dir := path.Clean(n.Position.File)
+		if dir == "." || dir == ".." || strings.HasPrefix(dir, "../") {
+			continue
+		}
+		if _, ok := dirs[dir]; !ok {
+			dirs[dir] = n.Pkg
+		}
+	}
+	return dirs
+}
+
+// ownerPkg 找一个文件所属的包：从它所在目录往上找，最近的包目录就是它的包。
+// 找不到返回空串，这个文件就不属于任何模块。
+func ownerPkg(file string, dirs map[string]string) string {
+	for dir := path.Dir(path.Clean(file)); dir != "." && dir != "/" && dir != ""; dir = path.Dir(dir) {
+		if p, ok := dirs[dir]; ok {
+			return p
+		}
+	}
+	return ""
+}
+
+// splitsOf 把标注文件里的自定义分组转成引擎的输入，按名字排好序。
+func splitsOf(f *annotate.File) []arch.Split {
+	if f == nil || len(f.Splits) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(f.Splits))
+	for name := range f.Splits {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	out := make([]arch.Split, 0, len(names))
+	for _, name := range names {
+		out = append(out, arch.Split{Name: name, Packages: f.Splits[name]})
+	}
+	return out
+}
+
+// applyFile 把标注覆盖层的名字和角色贴到骨架上。
 // 标注只影响展示，不参与任何计算。
-func applyAnnotations(repo string, a *arch.Architecture) {
-	f, err := annotate.Load(repo)
-	if err != nil || f == nil {
+func applyFile(f *annotate.File, a *arch.Architecture) {
+	if f == nil {
 		return
 	}
 	for i := range a.Bands {
@@ -281,8 +346,14 @@ func StaleAnnotations(repo string, a *arch.Architecture) []string {
 		bands[fmt.Sprint(b.Index)] = true
 	}
 	var out []string
+	// 自定义分组的键（#名字）不算对不上：分组里的包都没了时它不在图上，但分组还在文件里，
+	// 由「自定义分组提醒」单独说，不在这里重复报
+	splitNames := make(map[string]bool, len(f.Splits))
+	for name := range f.Splits {
+		splitNames[name] = true
+	}
 	for k := range f.Groups {
-		if !groups[k] {
+		if !groups[k] && !(annotate.IsSplitKey(k) && splitNames[annotate.SplitNameOf(k)]) {
 			out = append(out, k)
 		}
 	}
