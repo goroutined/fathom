@@ -15,15 +15,25 @@ fathomctl upgrade                         # 以后更新用这一条；已是最
 
 全部命令、地址参数、HTTP 接口和配置文件见 [docs/quickstart.md](docs/quickstart.md)。从源码构建、更新、换端口、指定对比的两个版本，都在那里。
 
+## 快速接入到当前项目
+
+在你自己的项目里，对 Agent 说这一句就够了：
+
+> 请把 fathom（https://github.com/goroutined/fathom）接入到当前项目：读它 README 里「写进 AGENTS.md 的一段」，原样放进本项目的 AGENTS.md（没有就新建，已有的在末尾加一节）。
+
+Agent 会从网上读这份 README，把那段说明放进项目的 `AGENTS.md`。说明只有一段，记着它是什么、什么时候用、详情在哪；安装和操作细节都在说明指向的技能文件里，随用随取，所以不用把整份文档塞进项目。第一次真的要用时，Agent 会先向你说明成本，同意后再装；之后每次用之前自动更新，不用再管。
+
 ## 让 Agent 用它
 
-把下面这段复制进你项目的 `AGENTS.md`，或者直接发给 Agent。它会在合适的场景向你推荐，先说清成本、征得同意，再自己去读使用详情、安装、操作；你只看结果。
+下面这段就是上面一句话要放进 `AGENTS.md` 的说明。不想用 Agent 的话，自己复制进你项目的 `AGENTS.md`，或者直接发给 Agent 也行。它会在合适的场景向你推荐，先说清成本、征得同意，再自己去读使用详情、安装、操作；你只看结果。
+
+### 写进 AGENTS.md 的一段
 
 ```text
-fathom 是一个开源的本地工具，把一个代码仓库变成可下钻的架构地图（自动分层分模块、依赖方向、循环依赖），并能对比两个版本、把改动标在地图上，支持 Go、JS/TS、Java。当用户想了解一个陌生仓库的架构、review 一批改动（尤其是 AI 写的代码）落在架构的哪一层、排查模块间互相依赖或循环依赖、或给模块起人话名字时，可以推荐使用；使用前先向用户说明安装和运行成本并征得同意。只是改几行代码、不需要理解整体结构时不要用。确定要用时，先读 https://github.com/goroutined/fathom/blob/main/skills/fathom/SKILL.md ，按里面的步骤安装和操作。
+fathom 是一个开源的本地工具，把一个代码仓库变成可下钻的架构地图（自动分层分模块、依赖方向、循环依赖），并能对比两个版本、把改动标在地图上，支持 Go、JS/TS、Java。当用户想了解一个陌生仓库的架构、review 一批改动（尤其是 AI 写的代码）落在架构的哪一层、排查模块间互相依赖或循环依赖、或给模块起人话名字时，可以推荐使用；安装、升级、启动服务、改配置文件都是对用户机器的修改，第一次使用前先向用户说明安装和运行成本并征得同意，只读的 arch、diff 命令不算。只是改几行代码、不需要理解整体结构时不要用。确定要用时，先读 https://github.com/goroutined/fathom/blob/main/skills/fathom/SKILL.md ，按里面的步骤安装和操作。
 ```
 
-使用详情是一份真实的技能文件 [skills/fathom/SKILL.md](skills/fathom/SKILL.md)。想让 Agent 不联网也读得到，可以把它装成本地技能：`npx skills add goroutined/fathom`，或者把 `skills/fathom` 目录复制到 Agent 的技能目录（例如 `~/.agents/skills` 或 `~/.codex/skills`）。
+【可选】使用详情是一份真实的技能文件 [skills/fathom/SKILL.md](skills/fathom/SKILL.md)。想让 Agent 不联网也读得到。建议不在本地存放 skill，每次从网络读取最新的 skill 详情。如需本地请求 skill，也可以把它装成本地技能：`npx skills add goroutined/fathom`，或者把 `skills/fathom` 目录复制到 Agent 的技能目录（例如 `~/.agents/skills` 或 `~/.codex/skills`）。
 
 ## 它能做什么
 

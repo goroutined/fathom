@@ -712,7 +712,11 @@ function curve(x1, y1, x2, y2) {
 }
 // 右侧的每一块都能折叠。状态按「块的种类」记而不是按包记：
 // 在一个包上把「依赖」折起来，换到别的包多半也不想看。
-const folded = new Set();
+// 折叠状态：用户点过的记在这里；没点过的看 DEFAULT_FOLDED。上游、下游两块用的少，默认收起，
+// 右栏第一屏留给本次变更、类型、函数和这个模块的包
+const foldState = new Map();
+const DEFAULT_FOLDED = new Set(['pkg:rev', 'pkg:deps', 'group:up', 'group:down']);
+const isFolded = id => foldState.has(id) ? foldState.get(id) : DEFAULT_FOLDED.has(id);
 // 图上的节点种类写成英文，给人看的换成中文
 const KIND_CN = { file: '文件', package: '包', type: '类型', func: '函数', method: '方法', import: '导入', contains: '包含', calls: '调用', references: '引用' };
 // 行尾的下钻箭头：点了进到这个包所在的模块并选中它。模块视图里它就在当前模块的框里时不给，点了也哪儿都去不了；
@@ -749,7 +753,7 @@ function panelHead(type, nameHTML, path, counts) {
 // sec 的 type 是这块内容的种类（pkg / grp / sym / file），决定块左边色条的颜色。
 // 标题里的字要大，数量靠右用灰色小字。
 function sec(id, title, count, inner, cls, type) {
-  const off = folded.has(id) ? ' folded' : '';
+  const off = isFolded(id) ? ' folded' : '';
   return '<div class="sec ' + (cls || '') + (type ? ' ' + type : '') + off + '" data-sec="' + esc(id) + '">' +
     '<h2 class="caret"><span class="sec-title">' + esc(title) + '</span>' +
     (count ? '<span class="sec-count">' + esc(count) + '</span>' : '') +
@@ -947,12 +951,17 @@ function render() {
 function locationKey() { return mode === 'focus' && currentGroup ? 'focus:' + currentGroup.path : 'arch'; }
 function stateURL() {
   const q = new URLSearchParams(location.search);
-  ['m', 'p', 'b', 'g'].forEach(k => q.delete(k));
+  ['m', 'p', 'b', 'g', 'f', 's'].forEach(k => q.delete(k));
   if (mode === 'focus' && currentGroup) {
     q.set('m', currentGroup.path);
     if (viewed.pkg) q.set('p', viewed.pkg);
     else if (viewed.box && viewed.box !== 'mid') q.set('b', viewed.box);
   } else if (mode === 'arch' && panelGroup) q.set('g', panelGroup.path);
+  // 文件窗口开着：记下最后看的文件（和看的是不是基线版本）。和包一样只原地改地址，不占历史
+  if (codePane.classList.contains('on') && code) {
+    q.set('f', code.file);
+    if (code.side === 'old') q.set('s', 'old');
+  }
   return location.pathname + '?' + q.toString() + location.hash;
 }
 function syncHistory() {
@@ -985,6 +994,8 @@ function backToArch() {
 // 按地址里的参数把页面落到对应的状态。第一次打开和浏览器的前进/后退都走这里
 function openFromURL() {
   const q = new URLSearchParams(location.search);
+  // 文件窗口不是单独一页，是盖在当前这一屏上的：先关掉，等地图的状态恢复完再按地址里的 f 决定开不开
+  if (codePane.classList.contains('on')) closeCode();
   const grp = q.get('m') && A.groups.find(x => x.path === q.get('m'));
   if (grp) {
     currentGroup = grp;
@@ -1001,6 +1012,7 @@ function openFromURL() {
     render();
     fitFocus();
     showViewed();
+    openFileFromURL(q);
     return;
   }
   mode = 'arch';
@@ -1010,6 +1022,12 @@ function openFromURL() {
   if (g) { selectedGroup = g.path; showGroup(g); } else { selectedGroup = null; showEmpty('点击一个模块看详情'); }
   render();
   fit();
+  openFileFromURL(q);
+}
+// 地址里带着 f 就把那个文件开在窗口里；s=old 是看基线版本
+function openFileFromURL(q) {
+  const f = q.get('f');
+  if (f) openDiff(f, 0, q.get('s') === 'old' ? 'old' : 'new');
 }
 // 右栏显示查看态（右栏此刻该显示的那个包或模块）
 function showViewed() {
@@ -1483,45 +1501,50 @@ const groupName = g => g ? (g.label || g.display || g.path) : '…';
 const CRUMB_PIN = '<svg class="crumb-pin" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5a4.5 4.5 0 0 0-4.5 4.5c0 3.2 4.5 8.5 4.5 8.5s4.5-5.3 4.5-8.5A4.5 4.5 0 0 0 8 1.5zm0 6.2a1.8 1.8 0 1 1 0-3.6 1.8 1.8 0 0 1 0 3.6z" fill="currentColor"/></svg>';
 function renderCrumb() {
   crumbEl.innerHTML = CRUMB_PIN;
+  // 点任何一段都先关掉文件窗口：窗口是盖在当前这一屏上的，换页面就不该留着
   const link = (text, tip, fn) => {
     const s = document.createElement('span');
     s.className = 'crumb-item';
     s.textContent = text;
     s.title = tip;
-    s.addEventListener('click', fn);
+    s.addEventListener('click', () => { closeCode(); fn(); });
     return s;
   };
   const cur = text => { const s = document.createElement('span'); s.className = 'crumb-cur'; s.textContent = text; s.title = text; return s; };
   const sep = () => { const s = document.createElement('span'); s.className = 'crumb-sep'; s.textContent = '›'; return s; };
+  const segs = [];        // 能点的段
+  let last;               // 当前页
   if (mode === 'arch') {
-    if (!panelGroup) { crumbEl.appendChild(cur('架构图')); return; }
-    crumbEl.append(link('架构图', '回到架构图，不选中任何模块', () => { mode = 'arch'; selectedGroup = null; showEmpty('点击一个模块看详情'); render(); fit(); }),
-      sep(), cur(groupName(panelGroup)));
-    return;
-  }
-  // 模块视图：架构图 › 来路上经过的模块… › 当前模块 › 右栏正在显示的包或模块框。
-  // 来路上的每一段都对应浏览器历史里的一条，点了是真的退到那一步；当前模块那一段点了是只看模块本身
-  crumbEl.append(link('架构图', '回到架构图', backToArch), sep());
-  trail.forEach((path, i) => {
-    const name = groupName(A.groups.find(x => x.path === path) || { path });
-    if (i < trail.length - 1) { crumbEl.append(link(name, '后退到这一步', () => history.go(-(trail.length - 1 - i))), sep()); return; }
-    let last = null;
-    if (viewed.pkg) last = rel(viewed.pkg);
+    if (!panelGroup) last = '架构图';
+    else {
+      segs.push(['架构图', '回到架构图，不选中任何模块', () => { mode = 'arch'; selectedGroup = null; showEmpty('点击一个模块看详情'); render(); fit(); }]);
+      last = groupName(panelGroup);
+    }
+  } else {
+    // 模块视图：架构图 › 来路上经过的模块… › 当前模块 › 右栏正在显示的包或模块框。
+    // 来路上的每一段都对应浏览器历史里的一条，点了是真的退到那一步；当前模块那一段点了是只看模块本身
+    segs.push(['架构图', '回到架构图', backToArch]);
+    let deeper = null;
+    if (viewed.pkg) deeper = rel(viewed.pkg);
     else if (viewed.box && viewed.box !== 'mid') {
       const { key } = parseBoxId(viewed.box);
-      last = labelOf(A.groups.find(x => x.path === key), key);
+      deeper = labelOf(A.groups.find(x => x.path === key), key);
     }
-    if (!last) { crumbEl.appendChild(cur(name)); return; }
-    crumbEl.append(link(name, '只看这个模块本身', () => {
-      selectedPkg = null;
-      focusGroup = 'mid';
-      viewed.pkg = null;
-      viewed.box = 'mid';
-      render();
-      showGroup(currentGroup, false);
-    }), sep(), cur(last));
-  });
-  if (!trail.length) crumbEl.appendChild(cur(groupName(currentGroup)));
+    trail.forEach((path, i) => {
+      const name = groupName(A.groups.find(x => x.path === path) || { path });
+      if (i < trail.length - 1) { segs.push([name, '后退到这一步', () => history.go(-(trail.length - 1 - i))]); return; }
+      if (deeper) segs.push([name, '只看这个模块本身', () => { selectedPkg = null; focusGroup = 'mid'; viewed.pkg = null; viewed.box = 'mid'; render(); showGroup(currentGroup, false); }]);
+      last = deeper || name;
+    });
+    if (!trail.length) last = groupName(currentGroup);
+  }
+  // 文件窗口开着：它就是当前页，原来那一页退成能点的一段
+  if (codePane.classList.contains('on') && code) {
+    if (last) segs.push([last, '关掉文件窗口，回到这里', () => {}]);
+    last = code.file.slice(code.file.lastIndexOf('/') + 1);
+  }
+  segs.forEach(([text, tip, fn]) => crumbEl.append(link(text, tip, fn), sep()));
+  crumbEl.appendChild(cur(last || '…'));
 }
 
 // ---------- 面板 ----------
@@ -1585,26 +1608,10 @@ function pkgRow(p, nameHTML, far) {
   const c = pkgChanged(p);
   return `<div class="row pkg-pick${far ? ' far' : ''}${c ? ' orphan' : ''}${p === selectedPkg ? ' sel' : ''}" data-pkg="${esc(p)}" title="${esc(p)}"><span class="mark${c ? ' mod' : ''}">${c ? '●' : '·'}</span><span class="kind pkg">包</span><span class="name">${nameHTML}</span>${c ? badgeHTML(p) : ''}${goTag(p)}</div>`;
 }
-// 包列表：按目录前缀分组，目录头下面放短名，改过的带变更数。「本次变更」和「这个模块的包」共用
+// 包列表：打平列全名，和图上的写法一致。「本次变更」和「这个模块的包」共用。
+// 原来按目录分组、目录头下面放短名，和图上、和上下游模块详情里的写法都不一样
 function pkgRows(packages) {
-  const byDir = new Map();
-  packages.slice().sort().forEach(p => {
-    const r = rel(p);
-    const dir = r.includes('/') ? r.slice(0, r.lastIndexOf('/')) : '.';
-    if (!byDir.has(dir)) byDir.set(dir, []);
-    byDir.get(dir).push(p);
-  });
-  let html = '';
-  [...byDir.entries()].sort((a, b) => a[0].localeCompare(b[0])).forEach(([dir, list]) => {
-    html += `<div class="dir-head">${esc(dir === '.' ? '（根目录）' : dir)}</div>`;
-    list.forEach(p => {
-      const r = rel(p);
-      // 根目录下的包没有斜杠，dir 记成 '.'，此时短名就是它自己
-      const short = dir === '.' ? r : r.slice(dir.length + 1);
-      html += pkgRow(p, esc(short));
-    });
-  });
-  return html;
+  return packages.slice().sort().map(p => pkgRow(p, escPath(rel(p)))).join('');
 }
 // 看的是一个上下游模块的详情时，它的包分两段打平列全名：和当前模块有依赖的在前，没有的在后（更淡），
 // 和图上那个框里的顺序一样，对照着看方便
@@ -2048,7 +2055,7 @@ function go(change) {
   const q = new URLSearchParams(location.search);
   Object.keys(change).forEach(k => { if (change[k]) q.set(k, change[k]); else q.delete(k); });
   // 换仓库：原来停在哪个模块、哪个包，换个仓库就没有了。只是换对比的两端时保留，页面回来还落在原来那一屏
-  if (change.repo) ['m', 'p', 'b', 'g'].forEach(k => q.delete(k));
+  if (change.repo) ['m', 'p', 'b', 'g', 'f', 's'].forEach(k => q.delete(k));
   showLoading(change.repo ? '正在打开仓库，第一次要索引几秒…' : '正在对比，第一次用到某个版本要索引几秒…');
   // 等 50 毫秒再跳，保证转圈先画出来；这点延迟人感觉不到
   setTimeout(() => { location.href = '/?' + q.toString(); }, 50);
@@ -2382,6 +2389,8 @@ function closeCode() {
   markActive();
   if (paneCtx && (paneCtx.pkg !== selectedPkg || paneCtx.mode !== mode)) { render(); fit(); }
   paneCtx = null;
+  syncHistory();
+  renderCrumb();
 }
 
 // 两个栏头：源码写的是哪个版本、停在第几行；diff 写的是哪两个版本比、改了多少行
@@ -2405,6 +2414,9 @@ async function renderFile() {
     codePane.classList.add('on');
     document.body.classList.add('viewing-code');
   }
+  // 地址记下最后看的文件，面包屑多一段；换文件只原地改地址
+  syncHistory();
+  renderCrumb();
   const mine = ++codeSeq;
   const c = code;
   const hasDiff = fileChangeSet.has(c.file);
@@ -2569,8 +2581,7 @@ panel.addEventListener('click', ev => {
   if (head) {
     const box = head.parentElement;
     box.classList.toggle('folded');
-    if (box.classList.contains('folded')) folded.add(box.dataset.sec);
-    else folded.delete(box.dataset.sec);
+    foldState.set(box.dataset.sec, box.classList.contains('folded'));
     return;
   }
   const chg = ev.target.closest('.chg');
