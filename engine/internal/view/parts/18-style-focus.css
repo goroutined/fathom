@@ -1,0 +1,75 @@
+  /* 模块视图：三列都是模块框。中间这个是当前模块，标题底色偏蓝，和两侧区分 */
+  .focus-group-svg.mid > rect:first-child { stroke: #b9cfe6; }
+  .focus-group-svg.mid .focus-ghead-svg { fill: #dce8f6; }
+  .focus-group-svg.mid.sel > rect:first-child { stroke: #2c5f94; stroke-width: 2; }
+  .focus-group-svg.mid.sel .focus-ghead-svg { fill: #cfdff2; }
+  /* 顶部一句状态 */
+  .focus-status-svg { font-size: 13px; fill: #4a5568; font-family: -apple-system, "PingFang SC", system-ui, sans-serif; }
+  .focus-group-svg > rect:first-child { fill: #fbfcfd; stroke: #dbe2ea; pointer-events: none; }
+  .focus-ghead-svg { fill: #e9eff7; pointer-events: none; }
+  .focus-gname-svg { font-size: 13.5px; font-weight: 700; fill: #1c1c1a; font-family: ui-monospace, monospace; }
+  .focus-gcount-svg { font-size: 12.5px; fill: #4a5568; }
+  .focus-item-svg {
+    font-size: 12.5px; fill: #6b7280;
+    font-family: ui-monospace, monospace;
+    cursor: pointer;
+    pointer-events: all;
+  }
+  .focus-item-svg:hover { fill: #2c5f94; text-decoration: underline; }
+  .focus-pill-svg { fill: var(--changed); stroke: var(--changed-line); }
+  .focus-item-svg.changed { fill: #8a4d10; font-weight: 600; }
+  /* 这次新建的包、新引入的外部依赖：蓝色系，和「有改动」的橙色区分开，右边再写一个「新增」 */
+  .focus-pill-svg.new { fill: #e3ecf7; stroke: #b9cfe6; }
+  .focus-item-svg.new { fill: #2c5f94; font-weight: 600; }
+  .focus-new-svg { font-size: 11px; font-weight: 600; fill: #2c5f94; pointer-events: none; }
+  /* 两侧框里选中的那一行：蓝底、边框、加粗 */
+  .focus-rowsel-svg { fill: #e3ecf7; stroke: #2c5f94; stroke-width: 1.5; }
+  /* 线和包的接点：亮着的线连到哪个包，那个包靠线的边上有一个小圆点加一小截线 */
+  .focus-join-svg { fill: #4a7fb5; stroke: #4a7fb5; stroke-width: 2.5; pointer-events: none; }
+  .focus-item-svg.sel { fill: #1c4f86; font-weight: 600; }
+  /* 每行右边的下钻箭头：点它进到那个包所在的模块 */
+  .focus-go-svg { fill: transparent; pointer-events: all; cursor: pointer; }
+  .focus-go-glyph-svg { font-size: 12px; fill: #b9c6d6; pointer-events: none; font-family: ui-monospace, monospace; }
+  /* 图上包行的下钻箭头：平时不抢眼，鼠标放在这一行上或者这一行被选中时强化成一个可以点的小按钮 */
+  .focus-group-svg g[data-pkg]:hover .focus-go-svg, .focus-group-svg g.sel .focus-go-svg { fill: #dbe7f5; }
+  .focus-group-svg g[data-pkg]:hover .focus-go-glyph-svg, .focus-group-svg g.sel .focus-go-glyph-svg { fill: #1c4f86; font-weight: 700; }
+  /* 和当前模块没有依赖的包：整行更淡，悬停时恢复；它们上面没有线 */
+  .focus-group-svg .far { opacity: .45; }
+  .focus-group-svg .far:hover { opacity: 1; }
+  /* 中间这一列按层分开：级与级之间一道淡虚线 */
+  .focus-sep-svg { stroke: #dbe2ea; stroke-dasharray: 3 3; }
+  /* 级别之间的汇总线（选中的是整个模块时） */
+  .dep-svg.intra-sum { stroke: #4a7fb5; opacity: 1; fill: none; stroke-linejoin: round; }
+  .focus-gap-svg { font-size: 12px; fill: var(--muted); font-family: -apple-system, "PingFang SC", system-ui, sans-serif; }
+  /* 框底的开关：展开或收起无关的包 */
+  .focus-more-svg { font-size: 12.5px; fill: #2c5f94; cursor: pointer; pointer-events: all; font-family: ui-monospace, monospace; }
+  .focus-more-svg:hover { text-decoration: underline; }
+  /* 图和右栏互相指认：鼠标放在一边，另一边对应的包跟着亮。放在暗的、无关的包上也恢复亮度 */
+  .focus-group-svg:has(g.hover) { opacity: 1; }
+  .focus-group-svg g.hover { opacity: 1; }
+  .focus-group-svg g.hover .focus-item-svg { fill: #1c4f86; font-weight: 600; }
+  .focus-group-svg g.hover .focus-go-glyph-svg { fill: #2c5f94; }
+  #panelBody .row.hover { background: #eef4fb; border-radius: 3px; }
+  #panelBody .row.hover .name { color: #1c4f86; }
+  /* 三列的标题：上游在左，当前模块居中，下游在右 */
+  .focus-side-svg { font-size: 13px; font-weight: 600; fill: #4a5568; font-family: -apple-system, "PingFang SC", system-ui, sans-serif; }
+  /* 整个模块框是一块点击区，垫在文字下面 */
+  .focus-boxhit-svg { fill: transparent; pointer-events: all; cursor: pointer; }
+  /* 没被选中的包、模块框变暗；悬停时恢复一些，看清楚了再点。三列始终全量，不隐藏 */
+  .focus-group-svg.off { opacity: .32; }
+  .focus-group-svg.off:hover { opacity: .85; }
+  /* 中间这一列：选中的是别的模块时，和它没关系的包单独变暗 */
+  .focus-group-svg g.off { opacity: .32; }
+  .focus-group-svg g.off:hover { opacity: .85; }
+  .focus-group-svg.sel .focus-ghead-svg { fill: #d5e3f3; }
+  /* 模块视图里的线：没选中的很淡，选中的描蓝加粗 */
+  .dep-svg.off { opacity: .07; pointer-events: none; }
+  .dep-svg.on { stroke: #4a7fb5; stroke-width: 1.8; opacity: 1; }
+  /* 悬停在亮着的线上：加粗描深，和其它亮着的线区分 */
+  .dep-svg.on.hover { stroke: #2c5f94; stroke-width: 3.4; }
+  /* 模块之间的汇总线：选中的是整个模块时用它代替包级别的线，粗细按条数（宽度写在每条线上） */
+  .dep-svg.modlink { stroke: #4a7fb5; opacity: .8; }
+  .dep-svg.modlink.hover { stroke: #2c5f94; }
+  .focus-group-svg.hover .focus-ghead-svg { fill: #d5e3f3; }
+  .badge.new { color: #2c5f94; background: #eef4fb; border-color: #c3d6ea; }
+

@@ -1,0 +1,39 @@
+  /* 包列表要点击，热区给大一点：上下各多 3px，整行都好点 */
+  .grp-link, .pkg-pick {
+    cursor: pointer; border-radius: 3px;
+    padding: 4px 5px; margin: 0 -5px;
+    transition: background .1s;
+  }
+  .block.important .row { line-height: 1.6; }
+  .grp-link:hover, .pkg-pick:hover { background: #e6effa; }
+  .grp-link:hover .name, .pkg-pick:hover .name { color: #2c5f94; }
+  /* 右栏里和当前模块没有依赖的包：整行更淡，和图上「无关包」一个意思 */
+  .row.far .name, .row.far .kind { opacity: .55; }
+  .row-gap { font-size: 12.5px; color: var(--muted); margin: 6px 0 2px; }
+  .dir-head {
+    font-size: 13px; color: var(--muted); margin: 8px 0 2px;
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  }
+  /* 当前包不是链接：底色、左侧竖条、加粗，再把「包」那一格写成「当前」，不只靠颜色 */
+  .note.file { font-family: ui-monospace, monospace; font-size: 11px; }
+  .note.warn { color: #c0392b; font-weight: 600; }
+
+  /* 符号胶囊 */
+  .chips { display: flex; flex-wrap: wrap; gap: 5px; }
+  .chip {
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-size: 13.5px; line-height: 1.5; padding: 3px 8px;
+    background: #eef2f7; color: #2d3748; border-radius: 3px;
+    cursor: pointer; border: 1px solid transparent;
+    max-width: 100%; overflow: hidden; text-overflow: ellipsis;
+  }
+  .chip.exp { background: #e3ecf7; border-color: #c9dcf0; }
+  .chip:hover { background: #dae8fc; border-color: #9dc0e8; }
+  /* 本次改过的符号：左侧一道橙色，和变更行对得上 */
+  .chip.chg { border-color: var(--changed-line); box-shadow: inset 3px 0 0 var(--changed-line); }
+  /* 方法按类型聚合：类型一行，它的方法缩进挂在下面 */
+  .type-row { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 4px; }
+  .methods { display: flex; flex-wrap: wrap; gap: 5px; margin: 2px 0 4px 14px; }
+  .methods .chip { background: #f4f6f9; color: #4a5568; font-size: 13px; }
+  .type-row .sub-head { margin: 0; }
+

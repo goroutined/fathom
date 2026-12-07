@@ -1,0 +1,67 @@
+</head>
+<body>
+<div id="loading" class="loading"><div class="spin"></div><span id="loadingText">正在加载…</span></div>
+<header>
+  <div class="head-row">
+    <h1 id="title"></h1>
+    <button id="homeLink" class="hdr-btn" type="button" title="回到首页，换一个仓库">换仓库</button>
+    <select id="repoSel" class="hdr-sel" title="最近打开的仓库，选一个就切过去"></select>
+    <span id="branchTag" class="hdr-branch" title="当前检出的分支" hidden></span>
+    <span class="hdr-label">对比</span>
+    <span class="cmp">从</span>
+    <select id="baseSel" class="hdr-sel" title="基线：改动之前的版本"></select>
+    <span class="cmp">到</span>
+    <select id="targetSel" class="hdr-sel" title="目标：改动之后的版本"></select>
+    <span class="hdr-label">分层</span>
+    <select id="layerSel" class="hdr-sel" title="层号按什么数。默认「从基础往上数」；「从入口往下数」是拿来对照的试验规则，层名不套用">
+      <option value="">从基础往上数</option>
+      <option value="entry">从入口往下数</option>
+    </select>
+    <input id="inlineInput" class="inline-input" style="display:none">
+    <span id="cacheInfo" class="cache"></span>
+  </div>
+  <div class="summary-row">
+    <nav id="crumb" class="crumb" aria-label="面包屑"></nav>
+    <div class="summary" id="summary"></div>
+    <div id="help">
+      <div id="legend">
+        <span><i></i>包</span>
+        <span><i class="changed"></i>有变更</span>
+        <span title="这次新建的包，或者这次开始引用的外部依赖"><i class="new"></i>新增</span>
+        <span>箭头 = 依赖方向</span>
+        <span id="legendThick" hidden>线越粗 = 涉及的包越多</span>
+        <span id="legendFar" hidden><i class="far-line"></i>跨 3 层以上的依赖，选中模块才亮</span>
+        <span id="legendPin" hidden><svg class="pin-mark" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="5" cy="5" r="3.5"></circle><path class="shaft" d="M6.4 6.4 L9.6 9.6"></path><path class="needle" d="M9 9 L14 14"></path></svg>自定义分组 · 点线是它的包的来源</span>
+      </div>
+      <div id="hint"></div>
+    </div>
+  </div>
+</header>
+<main>
+  <section id="codePane" class="code-pane">
+    <div class="code-head">
+      <span id="codeTitle"></span>
+      <button id="codeClose" aria-label="关闭" title="关闭（Esc），地图回来">×</button>
+    </div>
+    <div class="code-cols">
+      <div class="code-col on">
+        <div class="col-head" id="srcHead"></div>
+        <pre class="col-body" id="srcBody"></pre>
+      </div>
+      <div id="colSplit" title="拖动调整两栏宽度"></div>
+      <div id="diffCol" class="code-col diff">
+        <div class="col-head" id="diffHead"></div>
+        <pre class="col-body" id="diffBody"></pre>
+      </div>
+    </div>
+  </section>
+  <div id="stage">
+    <svg id="svg"></svg>
+  </div>
+  <div id="panelResize" title="拖动调整宽度"></div>
+  <aside id="panel">
+    <div class="empty" id="panelBody">点击一个包查看详情</div>
+  </aside>
+</main>
+
+<script type="application/json" id="fathom-data">__DATA__</script>

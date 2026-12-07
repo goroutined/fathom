@@ -1,15 +1,15 @@
 // Package view 把图和比较结果渲染成一个自包含的 HTML。
 //
 // M3 的定位是交互原型：验证「结构地图 + 变更叠加」这个组合好不好用，
-// 不追求视觉完成度。所以不引任何前端框架，全部塞在一个文件里，
-// 双击就能打开，不需要起服务。
+// 不追求视觉完成度。所以不引任何前端框架。页面按关注点拆在 parts/ 下，
+// 构建时按固定顺序拼成一个自包含的 HTML（见 assemblePage），双击就能打开，不需要起服务。
 //
 // 页面拿到的不是整张图，而是投影：包级依赖、每个包的符号清单、以及变更。
 // 整图动辄几万条边，塞进网页只会让浏览器放弃执行脚本。
 package view
 
 import (
-	_ "embed"
+	"embed"
 	"encoding/json"
 	"fmt"
 	tmplt "html/template"
@@ -25,8 +25,70 @@ import (
 	"github.com/goroutined/fathom/schema"
 )
 
-//go:embed template.html
-var template string
+//go:embed parts
+var partDir embed.FS
+
+// pageParts 是页面的各个片段，按这个顺序拼成一个页面。顺序不能动：
+// 样式的顺序是层叠顺序，后写的盖住先写的；脚本的顺序是执行顺序，顶层语句有先后依赖。
+// 新增片段必须登记在这里，漏了会有测试报出来（TestEveryPartIsListed）。
+// 几个人同时改页面时各认领各的片段，不同片段的改动互不覆盖。
+var pageParts = []string{
+	"00-head.html",       // 文档头
+	"10-style-base.css",  // 页面骨架、页头、面包屑、图例、气泡
+	"12-style-panel.css", // 右栏：头部、各块、行、标签、「＋」的菜单、提示
+	"14-style-arch.css",  // 架构图：层带、模块框、线、图钉、来源线
+	"16-style-rows.css",  // 右栏的包行、符号胶囊
+	"18-style-focus.css", // 模块视图：三列、线、接点
+	"20-style-code.css",  // 文件窗口、diff、语法高亮
+	"22-body.html",       // 页头和主体的骨架，到主脚本之前
+	"30-data.js",         // 页面数据，和从数据推出来的东西
+	"32-state-canvas.js", // 状态、画布、视图变换、右栏用的公共小件
+	"40-arch.js",         // 架构图
+	"45-history.js",      // 重画、地址、浏览器历史
+	"50-focus.js",        // 模块视图
+	"55-crumb.js",        // 面包屑
+	"60-panel.js",        // 右栏的各种详情
+	"65-events.js",       // 画布上的点击、拖拽、缩放
+	"68-bubbles.js",      // 架构图上选中模块后的气泡和改名
+	"70-header.js",       // 页头：仓库、对比、摘要
+	"72-anno.js",         // 标注保存
+	"74-resize.js",       // 右栏宽度拖拽
+	"80-code.js",         // 语法高亮、文件窗口
+	"82-nav.js",          // 右栏里点一下之后图怎么动、进模块视图
+	"90-split.js",        // 自定义分组
+	"99-hover-init.js",   // 图和右栏互相指认、启动
+}
+
+var template = assemblePage()
+
+// assemblePage 按固定顺序把片段拼成页面：文档头、样式、主体骨架、脚本。
+func assemblePage() string {
+	read := func(name string) string {
+		data, err := partDir.ReadFile("parts/" + name)
+		if err != nil {
+			panic(err) // 片段是编译时嵌进去的，缺了是代码错了，启动时就该失败
+		}
+		return string(data)
+	}
+	var b strings.Builder
+	b.WriteString(read("00-head.html"))
+	b.WriteString("<style>\n")
+	for _, n := range pageParts {
+		if strings.HasSuffix(n, ".css") {
+			b.WriteString(read(n))
+		}
+	}
+	b.WriteString("</style>\n")
+	b.WriteString(read("22-body.html"))
+	b.WriteString("<script>\n")
+	for _, n := range pageParts {
+		if strings.HasSuffix(n, ".js") {
+			b.WriteString(read(n))
+		}
+	}
+	b.WriteString("</script>\n</body>\n</html>\n")
+	return b.String()
+}
 
 //go:embed home.html
 var homeHTML string

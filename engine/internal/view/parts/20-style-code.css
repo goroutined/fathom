@@ -1,0 +1,70 @@
+  /* 文件窗口：打开时地图让位，左边看文件，右边详情列表当目录；关掉地图原样回来 */
+  .code-pane {
+    display: none; flex: 1 1 auto; min-width: 0;
+    flex-direction: column; background: #fff;
+  }
+  .code-pane.on { display: flex; }
+  /* 地图藏起来，右栏和它的拖动条留着 */
+  #codePane.on + #stage { display: none; }
+  .code-head {
+    height: 40px; flex: none;
+    background: #fff; border-bottom: 1px solid var(--line);
+    display: flex; align-items: center; padding: 0 12px; gap: 10px;
+  }
+  #codeTitle {
+    flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 13px; color: var(--text);
+  }
+  .code-head button {
+    margin-left: auto; border: none; background: none; font-size: 20px;
+    cursor: pointer; color: var(--muted); line-height: 1;
+  }
+  .code-head button:hover { color: var(--text); }
+  /* 两栏并排：左 diff 右源码。没有改动的文件只留源码一栏 */
+  .code-cols { flex: 1 1 auto; min-height: 0; display: flex; }
+  .code-col { flex: 1 1 0; min-width: 0; display: none; flex-direction: column; }
+  .code-col.on { display: flex; }
+  .code-col.diff { flex: 0 0 var(--diff-w, 46%); }
+  .col-head {
+    height: 30px; flex: none; display: flex; align-items: center; gap: 10px; padding: 0 14px;
+    background: var(--bg); border-bottom: 1px solid var(--line);
+    font: 12.5px/1 ui-monospace, "SF Mono", Menlo, monospace; color: var(--muted);
+    white-space: nowrap; overflow: hidden;
+  }
+  .col-head b { color: var(--text); font-weight: 600; flex: none; }
+  .col-head span { overflow: hidden; text-overflow: ellipsis; }
+  .col-body {
+    flex: 1 1 auto; min-height: 0; position: relative;
+    margin: 0; padding: 10px 14px 24px; overflow: auto;
+    background: #fff; font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-size: 12.5px; line-height: 1.65; white-space: pre;
+  }
+  #colSplit { display: none; width: 5px; flex: none; cursor: col-resize; transition: background .15s; }
+  #colSplit.on { display: block; }
+  #colSplit:hover { background: #b9d0ea; }
+  /* diff 栏里的行能点：点了源码跳到对应行 */
+  .code-col.diff .dl { cursor: pointer; }
+  .code-col.diff .dl:hover { background: #fff3e3; }
+  .col-body .ln { color: #b0b0ab; display: inline-block; width: 3.2em; text-align: right; margin-right: 1.2em; user-select: none; }
+  .col-body .dl { display: block; padding: 0 6px; margin: 0 -6px; }
+  .col-body .dl.hl { background: #fdedcd; }
+  /* 点选的 diff 行。类名带 picked，不和别的 .sel 撞 */
+  .col-body .dl.picked { outline: 2px solid var(--changed-line); outline-offset: -2px; }
+  /* diff 行：符号和颜色一起用，不靠颜色单独表意 */
+  .col-body .dl.meta { color: #9aa5b1; }
+  .col-body .dl.hunk { background: #e3ecf7; color: #2c5f94; font-weight: 600; }
+  .col-body .dl.hunk.target { outline: 2px solid var(--changed-line); outline-offset: -2px; }
+  .col-body .dl.add { background: #e9f7ec; color: #1f5b2e; }
+  .col-body .dl.del { background: #fdecea; color: #8a2a20; }
+  .col-body .ln2 { color: #b0b0ab; display: inline-block; width: 3.4em; text-align: right; margin-right: .6em; user-select: none; }
+  .col-body .empty-diff { color: var(--muted); padding: 12px 0; }
+  /* 语法高亮：颜色只做辅助，关键字加粗，注释变灰 */
+  .tk-c { color: #8a919a; font-style: italic; }
+  .tk-s { color: #2e7d6b; }
+  .tk-k { color: #6b3fa0; font-weight: 600; }
+  .tk-n { color: #b4611a; }
+  .tk-t { color: #2c5f94; }
+  .tk-b { color: #7a4f9a; }
+  .tk-f { color: #1c4f7a; }
+  /* 右侧列表当目录：当前打开的那一行高亮 */
+  .row.chg.active, .chip.active { background: #fdebd8 !important; box-shadow: inset 3px 0 0 var(--changed-line); }

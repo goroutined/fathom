@@ -1,0 +1,172 @@
+  /* 右栏的头部：类型、名字、路径、计数。名字是第一个大元素，左边一条色条表示类型 */
+  .phead { padding: 6px 0 10px 12px; margin: 0 0 10px; border-left: 4px solid #9a9a95; }
+  .phead.pkg { border-left-color: #2c5f94; }
+  .phead.grp { border-left-color: #7a5fb5; }
+  .phead.out { border-left-color: #9a9a95; }
+  .phead-type { display: flex; align-items: center; gap: 8px; font: 600 13px/1.4 -apple-system, "PingFang SC", system-ui, sans-serif; letter-spacing: 3px; margin-bottom: 2px; }
+  /* 「查看」标记：一个右边带竖条的方框（侧栏的样子）。图上带这个标记的元素，就是右栏正在显示的详情 */
+  .view-mark { display: inline-block; width: 15px; height: 12px; flex: none; }
+  .view-mark rect { fill: #fff; stroke: #334155; stroke-width: 1.4; }
+  .view-mark .strip { fill: #334155; stroke: none; }
+  .phead.pkg .phead-type { color: #2c5f94; }
+  .phead.grp .phead-type { color: #6b4fa0; }
+  .phead.out .phead-type { color: #6b6b66; }
+  .phead-name { font-size: 18px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
+  .phead-path {
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-size: 13px; color: var(--muted); word-break: break-all; line-height: 1.5; margin-top: 3px;
+  }
+  .phead .counts { margin-top: 6px; }
+  .phead-go { display: inline-block; margin-top: 8px; font-size: 13.5px; color: #2c5f94; cursor: pointer; }
+  .phead-go:hover { text-decoration: underline; }
+  /* 依赖列表里的模块小标题：带一个「组」字，和下面「包」的行区分 */
+  .grp-head {
+    display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); margin: 8px 0 2px;
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  }
+  .grp-head .tag {
+    font: 600 11.5px/1.4 -apple-system, "PingFang SC", system-ui, sans-serif;
+    color: #4a3570; background: #efe9f7; border: 1px solid #d4c6ea; border-radius: 3px; padding: 0 4px; flex: none;
+  }
+  .role {
+    display: inline-block; margin-top: 6px; padding: 3px 9px; border-radius: 3px;
+    background: var(--changed); color: #9a5b17; border: 1px solid var(--changed-line);
+    font-size: 13.5px; line-height: 1.4;
+  }
+  .role:empty::before { content: attr(placeholder); color: #b0a08a; }
+  .note-box {
+    font-size: 14px; color: #4a5568; margin-top: 8px; line-height: 1.65;
+    border-left: 3px solid #e4e4e1; padding-left: 9px;
+  }
+  .note-box:empty::before { content: attr(placeholder); color: #b8b8b3; }
+  .block {
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 6px 10px 5px;
+    margin: 7px 0;
+    background: #fdfdfc;
+  }
+  .block.important { background: #f7fafd; border-color: #cfdcec; }
+
+  /* 右侧每一块都能折叠：点标题折/展，状态按块的种类记，换包不丢。
+     标题要大（16px），数量靠右用灰色小字，块左边的色条表示这块是什么内容 */
+  .sec { border-left: 3px solid transparent; padding-left: 10px; }
+  .sec > h2 {
+    cursor: pointer; user-select: none; display: flex; align-items: baseline; gap: 8px;
+    font-size: 16px; font-weight: 600; letter-spacing: 0; text-transform: none; color: var(--text);
+    margin: 14px 0 6px;
+  }
+  .sec > h2:hover { color: #2c5f94; }
+  .sec-title { min-width: 0; }
+  .sec-count { margin-left: auto; flex: none; font: 400 13px/1.5 ui-monospace, "SF Mono", Menlo, monospace; color: var(--muted); }
+  .sec > h2.caret::before { content: '▾ '; color: #9aa5b1; font-size: 13px; }
+  .sec.folded > h2.caret::before { content: '▸ '; }
+  .sec.folded > .sec-body { display: none; }
+  /* 色条的颜色：包蓝、模块紫、符号灰、文件橙 */
+  .sec.pkg { border-left-color: #2c5f94; }
+  .sec.grp { border-left-color: #7a5fb5; }
+  .sec.sym { border-left-color: #b8b8b3; }
+  .sec.file { border-left-color: #d9a25a; }
+  .row { display: flex; align-items: baseline; gap: 8px; padding: 0; font-size: 14px; line-height: 1.4; }
+  /* 名字太长不能撑破面板，要能折行；min-width:0 是让 flex 子项允许收缩 */
+  .row .name { min-width: 0; flex: 1 1 auto; }
+  .row .mark { width: 12px; flex: none; color: var(--muted); font-family: ui-monospace, monospace; }
+  .row .mark.add { color: #2c7a3f; }
+  .row .mark.del { color: #b03a2e; }
+  .row .mark.mod { color: #9a5b17; }
+  /* 种类标签：包蓝、模块紫、符号灰、文件橙。块标题最前面那一个用的是同一套 */
+  .row .kind {
+    display: inline-block; flex: none; min-width: 34px; text-align: center; box-sizing: border-box;
+    padding: 0 5px; border-radius: 3px; letter-spacing: .5px;
+    font: 600 11.5px/1.7 -apple-system, "PingFang SC", system-ui, sans-serif;
+  }
+  .row .kind.pkg { color: #1c4f86; background: #e3ecf7; border: 1px solid #b9cfe6; }
+  .row .kind.grp { color: #4a3570; background: #efe9f7; border: 1px solid #d4c6ea; }
+  .row .kind.sym { color: #5a5a55; background: #f1f1ee; border: 1px solid #dcdcda; }
+  .row .kind.file { color: #9a5b17; background: var(--changed); border: 1px solid var(--changed-line); }
+  /* 右栏包行的下钻箭头：平时就是一个看得见的小按钮。名字折成几行时它竖向居中，不贴在第一行的角上 */
+  .row .go {
+    flex: none; align-self: center; margin-left: 2px; padding: 0 5px; border-radius: 3px; cursor: pointer;
+    color: #2c5f94; background: #eef4fb; border: 1px solid #c3d6ea;
+    font: 600 13px/1.4 ui-monospace, monospace;
+  }
+  .row:hover .go, .row.hover .go, .row.sel .go { color: #1c4f86; background: #dbe7f5; border-color: #9dc0e8; }
+  .row.sel { background: #eef4fb; border-radius: 3px; }
+  /* 包行尾的「＋」：把这个包加到一个自定义分组；「移除」：把它从自定义分组里拿走。
+     平时是淡淡的小字，鼠标放在这一行上才像一个按钮 */
+  .row .add, .row .rm {
+    flex: none; align-self: center; margin-left: 2px; padding: 0 6px; border-radius: 3px; cursor: pointer;
+    font: 600 12.5px/1.5 ui-monospace, monospace; background: transparent; border: 1px solid transparent;
+  }
+  .row .add { color: #9aa5b1; }
+  .row:hover .add, .row.hover .add, .row.sel .add { color: #1c4f86; background: #eef4fb; border-color: #c3d6ea; }
+  .row .rm { color: #b03a2e; }
+  .row:hover .rm { background: #fdecea; border-color: #e8b4ad; }
+  /* 列了但已经不在的包：名字更淡，带着「已不在」 */
+  .row.stale .name { color: var(--muted); }
+  .rm.wide { align-self: auto; margin: 8px 0 4px; padding: 2px 10px; border-color: #e8b4ad; background: #fff; }
+  .phead-go.danger { color: #b03a2e; margin-left: 14px; }
+  /* 删除要点两下：第一下之后控件变成「确认」的样子 */
+  .phead-go.armed { font-weight: 600; }
+  .rm.armed { background: #fdecea; border-color: #b03a2e; }
+  /* 等服务端的那一下：被点的行变淡、不再响应，失败时恢复；保存成功后那一行先收起来 */
+  .busy { opacity: .4; pointer-events: none; transition: opacity .12s; }
+  .gone { display: none; }
+  /* 「＋」点开的菜单：列出现有的自定义分组，最下面一行新建 */
+  .split-menu {
+    position: fixed; z-index: 60; width: 264px; max-height: 62vh; display: flex; flex-direction: column;
+    background: #fff; border: 1px solid #b7c2cf; border-radius: 8px; box-shadow: 0 6px 20px rgba(28,28,26,.18);
+    font-size: 13.5px; overflow: hidden;
+  }
+  .sm-title { padding: 9px 12px 7px; color: var(--muted); border-bottom: 1px solid var(--line); }
+  .sm-title b { color: var(--text); font-family: ui-monospace, monospace; }
+  .sm-list { overflow-y: auto; padding: 4px 0; }
+  .sm-item { display: flex; align-items: baseline; gap: 8px; padding: 6px 12px; cursor: pointer; }
+  .sm-item:hover { background: #e6effa; color: #2c5f94; }
+  .sm-count { margin-left: auto; color: var(--muted); font-size: 12.5px; }
+  .sm-new { display: flex; gap: 6px; padding: 8px 10px; border-top: 1px solid var(--line); }
+  .sm-new input {
+    flex: 1 1 auto; min-width: 0; padding: 5px 8px; border: 1px solid #b7c2cf; border-radius: 5px;
+    font: 13.5px/1.4 -apple-system, "PingFang SC", system-ui, sans-serif; color: var(--text);
+  }
+  .sm-new button {
+    flex: none; padding: 0 10px; border: none; border-radius: 5px; background: #2c5f94; color: #fff; cursor: pointer;
+    font: 600 13px/1.2 -apple-system, "PingFang SC", system-ui, sans-serif;
+  }
+  .sm-new button:hover { background: #1c4f86; }
+  /* 操作结果的一句提示，出现在页面底部中间，一秒多以后淡掉 */
+  #toast {
+    position: fixed; left: 50%; bottom: 28px; z-index: 70; transform: translate(-50%, 8px);
+    padding: 7px 14px; border-radius: 6px; background: #1c1c1a; color: #fff; font-size: 13.5px;
+    opacity: 0; pointer-events: none; transition: opacity .18s, transform .18s;
+  }
+  #toast.on { opacity: .92; transform: translate(-50%, 0); }
+  /* 右栏里被图上选中的模块行，和包行的选中一个样子 */
+  .grp-link.sel { background: #eef4fb; border-radius: 3px; }
+  /* 路径优先在 / 后面断开（名字里带了 <wbr>），一段还是放不下才硬断，不再把一个词劈成两半 */
+  .row .name {
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-size: 14px; word-break: normal; overflow-wrap: anywhere;
+  }
+  /* .note 同时用于「模块说明」和「行内计数」。
+     模块说明那个有 margin-top: 8px，行内计数不该继承，
+     否则 flex 行高会从 17.6 撑到 25.6，看起来像两倍行距。 */
+  .row .note { color: var(--muted); font-size: 13px; margin: 0 0 0 auto; flex: none; line-height: inherit; }
+  .row.orphan .name { color: #9a5b17; }
+  /* 变更标记：有文件级行数就按行数说 */
+  .badge {
+    flex: none; margin-left: 6px; padding: 0 5px; white-space: nowrap;
+    font: 12px/1.5 ui-monospace, monospace; color: #9a5b17;
+    background: var(--changed); border: 1px solid var(--changed-line); border-radius: 3px;
+  }
+  /* 变更行能点：开了 diff 定位 */
+  .row.chg { cursor: pointer; border-radius: 3px; padding: 2px 5px; margin: 0 -5px; }
+  .row.chg:hover { background: #fff0e0; }
+  .row.chg:hover .name { color: #9a5b17; }
+  .sub-head {
+    font: 12.5px/1.5 ui-monospace, "SF Mono", Menlo, monospace;
+    color: var(--muted); margin: 6px 0 2px;
+  }
+  .counts { color: var(--muted); font-size: 13.5px; margin-top: 4px; }
+
+

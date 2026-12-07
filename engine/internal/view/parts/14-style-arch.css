@@ -1,0 +1,79 @@
+  /* 层带视图 */
+  .band-label-svg {
+    font-size: 11px; fill: var(--muted);
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  }
+  .band-edit-svg { cursor: pointer; }
+  .band-edit-svg:hover { fill: #2c5f94; text-decoration: underline; }
+  .phead-name.editable {
+    border-bottom: 1px dashed #c9d6e4;
+    cursor: text;
+    padding-bottom: 1px;
+  }
+  .phead-name.editable:hover { border-bottom-color: #2c5f94; }
+  .phead-name.editable:focus {
+    outline: none;
+    border-bottom: 1px solid #2c5f94;
+    background: #f4f8fc;
+  }
+  .grp-svg rect { fill: #f4f6f9; stroke: #b7c2cf; stroke-width: 1; }
+  .grp-svg.changed rect { fill: var(--changed); stroke: var(--changed-line); stroke-width: 1.4; }
+  .grp-svg:hover rect { stroke: #4a7fb5; stroke-width: 1.8; }
+  .grp-svg.dim { opacity: .16; }
+  .grp-name-svg {
+    font-size: 13px; font-weight: 600; fill: var(--text); pointer-events: none;
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  }
+  .grp-sub-svg { font-size: 10px; fill: var(--muted); pointer-events: none; }
+  .grp-svg.changed .grp-sub-svg { fill: #9a5b17; }
+  /* 边默认是很淡的灰蓝，和模块框的边差不多淡，模块框靠底色和名字站出来；三档：默认、选中（hot）、变暗（dim） */
+  .dep-svg { fill: none; stroke: #d2dde6; stroke-width: 1.2; opacity: .7; }
+  .dep-svg.hot { stroke: #4a7fb5; opacity: 1; }
+  .dep-svg.bad { stroke: var(--cycle); stroke-dasharray: 4 3; }
+  .dep-svg.mutual { stroke: #c0392b; stroke-width: 2; stroke-dasharray: 6 3; }
+  /* 跨了 3 层以上的长线：默认很淡，选中它连着的模块时亮成和别的线一样 */
+  .dep-svg.far-svg { opacity: .14; }
+  .dep-svg.far-svg.hot { opacity: 1; }
+  .dep-svg.dim { opacity: .1; }
+  .note { font-size: 14px; color: var(--muted); margin-top: 8px; line-height: 1.6; }
+  .grp-svg.sel rect { fill: #d6e6f7; stroke: #2c5f94; stroke-width: 2.6; }
+  .grp-svg.sel .grp-name-svg { fill: #14395e; }
+  .grp-svg.sel .grp-sub-svg { fill: #3d6b96; }
+  .sel-bar-svg { fill: #2c5f94; }
+  .grp-arrow-svg { font-size: 13px; fill: var(--muted); }
+  .dep-svg.rev { stroke-dasharray: 3 2; }
+  .back-btn-svg { cursor: pointer; }
+  .back-btn-svg rect { fill: #fff; stroke: var(--line); }
+  .back-btn-svg text { font-size: 12px; fill: var(--text); }
+  /* 「仓库文件」：改动了、但不属于任何模块的文件（README、文档、配置）。画在架构图最上面单独一行，不占层；
+     虚线框，和实线的模块框区分开，只在有这类改动时出现。选中时和模块框一个规矩：蓝底、加粗，边框仍是虚线 */
+  .loose-svg { cursor: pointer; }
+  .loose-svg rect { fill: var(--changed); stroke: var(--changed-line); stroke-width: 1.4; stroke-dasharray: 6 4; }
+  .loose-svg:hover rect { stroke: #4a7fb5; stroke-width: 1.8; }
+  .loose-svg .grp-sub-svg { fill: #9a5b17; }
+  .loose-svg.sel rect { fill: #d6e6f7; stroke: #2c5f94; stroke-width: 2.6; }
+  .loose-svg.sel .grp-name-svg { fill: #14395e; }
+  .loose-svg.sel .grp-sub-svg { fill: #3d6b96; }
+  /* 图钉：自定义分组的标记，钉在框的左上角。绿色是图上唯一的一处绿：选中的线和框是蓝的，变更是橙的，
+     互引是红的，来源线也要用这个绿，蓝色和紫色放在一起分不清 */
+  .pin-svg circle, .pin-mark circle { fill: var(--pin); stroke: #fff; stroke-width: 1; }
+  .pin-svg .shaft, .pin-mark .shaft { stroke: var(--pin); stroke-width: 3.4; stroke-linecap: round; fill: none; }
+  .pin-svg .needle, .pin-mark .needle { stroke: var(--pin); stroke-width: 1.5; stroke-linecap: round; fill: none; }
+  .pin-mark { flex: none; }
+  /* 图钉按下去的那一下：绕自己的中心缩放、转一点角度 */
+  .pin-press { transform-box: fill-box; transform-origin: center; }
+  /* 来源线：自定义分组 → 它的包原来所在的模块。圆点连成的虚线，和依赖的实线、互引的长虚线都不一样；
+     只在选中那个自定义分组时出现 */
+  .origin-svg { fill: none; stroke: var(--pin); stroke-width: 1.8; stroke-dasharray: 0.1 6; stroke-linecap: round; opacity: .95; display: none; }
+  .origin-svg.on { display: inline; }
+  #legend .pin-mark { margin-right: 5px; }
+  .actions { margin-top: 12px; }
+  .actions button {
+    font-size: 12px; padding: 5px 12px; border-radius: 5px; cursor: pointer;
+    background: #fff; border: 1px solid var(--node-line); color: #2c5f94;
+  }
+  .actions button:hover { background: #eef4fb; }
+  .more {
+    font-size: 13px; color: #2c5f94; cursor: pointer; padding: 4px 0;
+  }
+  .more:hover { text-decoration: underline; }

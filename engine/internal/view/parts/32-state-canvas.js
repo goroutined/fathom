@@ -1,0 +1,149 @@
+// ---------- 状态 ----------
+let mode = 'arch';          // 'arch' | 'focus'
+let currentGroup = null;    // 模块视图当前组
+let selectedGroup = null;   // 架构视图选中的组
+let selectedPkg = null;     // 模块视图选中的包
+let expandedDeps = new Set(); // 已展开的依赖列表
+let focusGroup = null;         // 模块视图里选中的上下游模块框，形如 'up:<模块路径>'；它和 selectedPkg 必有一个有值
+let expandedBoxes = new Set(); // 模块视图里被点开「无关包」的模块框；换一个模块就收回去
+let lastGrpClick = { path: '', at: 0 };   // 架构图上上一次点模块的时间和位置，用来给双击让路
+let focusLayout = null;        // 模块视图最近一次画出来的中间那列的位置，进入时用来把选中的包居中
+let focusMid = null;           // 中间那个模块框的位置，进入时没有选中的包，就把它的中心放到屏幕中间
+// 查看态：右栏此刻显示的是哪个包、哪个模块框的详情。它和选中态（selectedPkg / focusGroup，图上亮着的那个）是两回事：
+// 在图上点，两个一起换；在右栏点，只换选中态，右栏不动
+const viewed = { pkg: null, box: null };
+// 来路：这个模块视图是从哪些模块一路点进来的（每个模块是浏览器历史里的一条）。刷新页面不丢，历史里记着
+let trail = (history.state && history.state.trail) || [];
+let restoring = false;         // 正在按浏览器的前进/后退恢复页面：这时不能再往历史里压
+let panelGroup = null;         // 右栏此刻展示的是哪个模块的详情
+// 「仓库文件」不是模块：没有包、没有上下游，不进 A.groups（不然「N 个模块」会多算一个）。
+// 但在架构页上它和模块一个待遇：能选中、选中后右栏显示它的详情、地址里记成 g=(仓库文件)
+const LOOSE = { path: '(仓库文件)', label: '仓库文件', packages: [] };
+// 自定义分组的状态在 A.splits 里：每个分组现在有哪些包、哪些包列了但没生效（仓库里已经没有，或被写进了别的分组）
+const splitOf = path => (A.splits || []).find(s => s.path === path) || null;
+// 列的包都不在了的自定义分组：没有层，画不到图上，只在页头提醒
+const emptySplits = () => (A.splits || []).filter(s => !(A.groups || []).some(g => g.path === s.path));
+
+// ---------- 画布 ----------
+const svg = document.getElementById('svg');
+const NS = 'http://www.w3.org/2000/svg';
+svg.innerHTML = `
+  <defs>
+    <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#d2dde6"></path>
+    </marker>
+    <marker id="ar-on" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#4a7fb5"></path>
+    </marker>
+    <marker id="ar-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#c0392b"></path>
+    </marker>
+  </defs>
+  <g id="world">
+    <g id="links"></g>
+    <g id="boxes"></g>
+  </g>
+`;
+const gLinks = svg.querySelector('#links');
+const gBoxes = svg.querySelector('#boxes');
+
+let width = 800, height = 500;
+
+// bulge 是侧向的弯：两个控制点一起往左或往右挪，线的中段就朝那边鼓出去（约挪动量的四分之三）。
+// 0 是不弯，两头竖直进出
+function curve(x1, y1, x2, y2, bulge) {
+  const my = (y1 + y2) / 2;
+  const b = bulge || 0;
+  return `M ${x1} ${y1} C ${x1 + b} ${my}, ${x2 + b} ${my}, ${x2} ${y2}`;
+}
+// 右侧的每一块都能折叠。状态按「块的种类」记而不是按包记：
+// 在一个包上把「依赖」折起来，换到别的包多半也不想看。
+// 折叠状态：用户点过的记在这里；没点过的看 DEFAULT_FOLDED。上游、下游两块用的少，默认收起，
+// 右栏第一屏留给本次变更、类型、函数和这个模块的包
+const foldState = new Map();
+const DEFAULT_FOLDED = new Set(['pkg:rev', 'pkg:deps', 'group:up', 'group:down']);
+const isFolded = id => foldState.has(id) ? foldState.get(id) : DEFAULT_FOLDED.has(id);
+// 图上的节点种类写成英文，给人看的换成中文
+const KIND_CN = { file: '文件', package: '包', type: '类型', func: '函数', method: '方法', import: '导入', contains: '包含', calls: '调用', references: '引用' };
+// 行尾的下钻箭头：点了进到这个包所在的模块并选中它。模块视图里它就在当前模块的框里时不给，点了也哪儿都去不了；
+// 架构图上没有包，每一行都给（右栏点包行在架构页没有反应，只能靠箭头进去）
+const goTag = x => (moduleOfPkg.get(x) && (mode !== 'focus' || moduleOfPkg.get(x) !== currentGroup))
+  ? `<span class="go" title="进到它所在的模块">↗</span>` : '';
+
+// 右栏的头部：类型、名字、路径、计数。名字是第一个大元素；左边一条色条表示类型，
+// 和图里的框呼应（包蓝、模块紫、外部依赖灰）。
+// 「查看」标记：一个右边带竖条的方框（侧栏的样子）。图上带它的元素就是右栏正在显示的详情，右栏头部有同一个标记，
+// 两边一对就知道图上哪个是右栏绑定的那个。选中是另一回事（蓝底加粗），两者可以不是同一个元素
+const VIEW_MARK = '<rect width="15" height="12" rx="2"></rect><rect class="strip" x="10" y="2.5" width="3" height="7" rx="0.8"></rect>';
+const VIEW_MARK_TIP = '右栏正在显示它的详情（图上带同样标记的元素）';
+function viewMark(x, y) {
+  const g = document.createElementNS(NS, 'g');
+  g.setAttribute('class', 'view-mark');
+  g.setAttribute('transform', `translate(${x},${y})`);
+  g.setAttribute('pointer-events', 'none');
+  g.innerHTML = VIEW_MARK;
+  const tip = document.createElementNS(NS, 'title');
+  tip.textContent = VIEW_MARK_TIP;
+  g.appendChild(tip);
+  return g;
+}
+const viewMarkHTML = `<svg class="view-mark" viewBox="0 0 15 12" width="15" height="12" aria-hidden="true" title="${VIEW_MARK_TIP}">${VIEW_MARK}</svg>`;
+
+// 图钉：自定义分组的标记，一个圆头加一截针，斜着钉在框的左上角。
+// 架构图上的框、模块视图里的框标题、右栏头部用的是同一个。绿色（--pin）和它的来源线同色
+const PIN_SHAPES = '<circle cx="5" cy="5" r="3.5"></circle><path class="shaft" d="M6.4 6.4 L9.6 9.6"></path><path class="needle" d="M9 9 L14 14"></path>';
+const PIN_TIP = '自定义分组：人定的，包是手工指定的';
+function pinMark(x, y, scale) {
+  const g = document.createElementNS(NS, 'g');
+  g.setAttribute('class', 'pin-svg');
+  g.setAttribute('transform', `translate(${x},${y}) scale(${scale})`);
+  g.setAttribute('pointer-events', 'none');
+  // 里外两层：外面这层定位，里面这层播「按下去」的动画，两者不打架
+  const press = document.createElementNS(NS, 'g');
+  press.setAttribute('class', 'pin-press');
+  press.innerHTML = PIN_SHAPES;
+  g.appendChild(press);
+  return g;
+}
+const pinMarkHTML = `<svg class="pin-mark" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" title="${PIN_TIP}">${PIN_SHAPES}</svg>`;
+// 图钉按下去的那一下：从大到小落下来，压过头再弹回原样。只给刚建好的那个分组播
+function pressPin(pin) {
+  pin.firstChild.animate([
+    { transform: 'scale(2.4) rotate(-20deg)', opacity: 0, easing: 'cubic-bezier(.2,.7,.3,1)' },
+    { transform: 'scale(.8) rotate(5deg)', opacity: 1, offset: .62, easing: 'cubic-bezier(.4,0,.6,1)' },
+    { transform: 'scale(1) rotate(0deg)', opacity: 1 },
+  ], { duration: 320 });
+}
+let justPinned = null;   // 刚建好的自定义分组的路径，它的图钉要播那一下；画完就清掉
+
+// word 是「类型」那几个字，默认按 type 取。「仓库文件」用 out 的灰色样式，但字是它自己的
+// pin 为真时，类型前面带一枚图钉（自定义分组）
+function panelHead(type, nameHTML, path, counts, word, pin) {
+  word = word || (type === 'grp' ? '模块' : type === 'pkg' ? '包' : '外部依赖');
+  return `<div class="phead ${type}"><div class="phead-type" title="${VIEW_MARK_TIP}">${viewMarkHTML}${pin ? pinMarkHTML : ''}<span>${word}</span></div>` +
+    `<div class="phead-name">${nameHTML}</div><div class="phead-path">${esc(path)}</div>` +
+    `<div class="counts">${counts}</div></div>`;
+}
+
+// sec 的 type 是这块内容的种类（pkg / grp / sym / file），决定块左边色条的颜色。
+// 标题里的字要大，数量靠右用灰色小字。
+function sec(id, title, count, inner, cls, type) {
+  const off = isFolded(id) ? ' folded' : '';
+  return '<div class="sec ' + (cls || '') + (type ? ' ' + type : '') + off + '" data-sec="' + esc(id) + '">' +
+    '<h2 class="caret"><span class="sec-title">' + esc(title) + '</span>' +
+    (count ? '<span class="sec-count">' + esc(count) + '</span>' : '') +
+    '</h2><div class="sec-body">' + inner + '</div></div>';
+}
+// blk 把一组内容包成带边框的块，标题在块内。id 不给就用标题，折起来的状态按它记。
+function blk(title, count, inner, important, type, id) {
+  return sec(id || 'blk:' + title, title, count, inner, 'block' + (important ? ' important' : ''), type);
+}
+
+function esc(s) {
+  return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+}
+// 包的全路径放进右栏：每个 / 后面放一个可断点，名字太长时优先在路径分隔处折行，
+// 一段还是放不下才由样式（overflow-wrap: anywhere）硬断
+const escPath = s => esc(s).replace(/\//g, '/<wbr>');
+function clearCanvas() { gLinks.innerHTML = ''; gBoxes.innerHTML = ''; }
+

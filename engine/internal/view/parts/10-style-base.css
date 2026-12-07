@@ -1,0 +1,166 @@
+  :root {
+    --bg: #fbfbfa;
+    --panel: #ffffff;
+    --line: #e4e4e1;
+    --text: #1c1c1a;
+    --muted: #7a7a75;
+    --node: #eef4fb;
+    --node-line: #b9d0ea;
+    --changed: #fdebd8;
+    --changed-line: #e8a45c;
+    --edge: #c8c8c3;
+    --edge-hot: #e8a45c;
+    --cycle: #c0392b;
+    --pin: #1e9e6a;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  /* 页面竖着分两块：页头按内容撑高，main 占剩下的。原来 main 的高度按页头 63 像素硬算，页头一改就对不上 */
+  body {
+    margin: 0;
+    display: flex; flex-direction: column;
+    background: var(--bg);
+    color: var(--text);
+    font: 13px/1.5 -apple-system, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  }
+  header {
+    padding: 10px 20px 8px;
+    border-bottom: 1px solid var(--line);
+    background: var(--panel);
+    flex: none;
+  }
+  h1 { margin: 0 4px 0 0; font-size: 15px; font-weight: 700; letter-spacing: .2px; }
+  /* 空间不够时三样都让：面包屑让得最少（它是导航），摘要让得最多。让出来的部分用省略号截断，悬停能看全 */
+  .summary { flex: 0 6 auto; min-width: 0; padding: 2px 0; color: var(--muted); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* 页头第一行：仓库和对比。控件要够大够显眼：原来是 13 像素的小字和几乎看不出边框的下拉框 */
+  /* 页头两行在宽屏上永远各是一行高。原来会换行：面包屑一长，同一行的图例和操作说明被挤到下一行，
+     页头变高，下面的图跟着缩、跟着跳。现在放不下时面包屑和下拉框在自己的位置里缩短（悬停能看全） */
+  .head-row { display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; }
+  .head-row > * { flex: none; }
+  .hdr-btn {
+    font: 600 13.5px/1.2 -apple-system, "PingFang SC", system-ui, sans-serif; color: #2c5f94;
+    padding: 7px 12px; border: 1px solid #b7c2cf; border-radius: 6px; background: #fff; cursor: pointer;
+  }
+  .hdr-btn:hover { border-color: #2c5f94; background: #eef4fb; }
+  .hdr-sel {
+    font: 14px/1.3 -apple-system, "PingFang SC", system-ui, sans-serif; color: var(--text);
+    padding: 6px 10px; border: 1px solid #b7c2cf; border-radius: 6px; background: #fff; max-width: 420px; min-height: 34px;
+    flex: 0 1 auto; min-width: 0; text-overflow: ellipsis;
+  }
+  .hdr-sel:hover { border-color: #2c5f94; }
+  .hdr-label { margin-left: 10px; font-weight: 600; font-size: 13.5px; color: var(--muted); }
+  .hdr-branch {
+    font: 500 12.5px/1.4 ui-monospace, "SF Mono", Menlo, monospace; color: #2c5f94;
+    background: #eef4fb; border: 1px solid #c3d6ea; border-radius: 10px; padding: 1px 9px;
+  }
+  .cache { margin-left: auto; color: var(--muted); font: 12.5px/1.4 ui-monospace, "SF Mono", Menlo, monospace; }
+  .cmp { color: var(--muted); font-size: 14px; }
+  .inline-input { font: 13px/1.4 ui-monospace, "SF Mono", Menlo, monospace; padding: 3px 6px; border: 1px solid #2c5f94; border-radius: 5px; width: 300px; color: var(--text); }
+  .inline-edit {
+    position: absolute; z-index: 20;
+    font: 13px/1.4 ui-monospace, "SF Mono", Menlo, monospace; padding: 2px 6px;
+    border: 1px solid #2c5f94; border-radius: 4px; background: #fff; color: var(--text);
+  }
+  .summary a { color: #2c5f94; cursor: pointer; }
+  /* 架构图上选中的模块框右侧冒出两个圆气泡（改名、进入视图），竖排。HTML 浮层，不随图缩放；图平移缩放时跟着框走。
+     气泡从框的边沿朝着背离框中心的方向弹出来，冲过头再弹回来（动画在脚本里用 Web Animations 按
+     每个气泡自己的方向算，约 420 毫秒）。改名时气泡从中劈开：左半圆留在原地，向右展开成一个胶囊，中间是输入框、右边是确认和取消 */
+  .grp-tools { position: absolute; z-index: 15; width: 0; height: 0; pointer-events: none; }
+  .tool-bubble {
+    position: absolute; width: 48px; height: 48px; border-radius: 50%; border: none; cursor: pointer; padding: 0;
+    background: rgba(255,255,255,.92); box-shadow: 0 2px 8px rgba(28,28,26,.16); color: #2c5f94; pointer-events: auto;
+    display: inline-flex; align-items: center; justify-content: center;
+    transition: transform .12s, background .12s;
+  }
+  .tool-bubble:hover { background: #fff; color: #1c4f86; transform: scale(1.08); }
+  .tool-bubble svg { width: 20px; height: 20px; }
+  .grp-rename {
+    position: absolute; z-index: 16; height: 48px; border-radius: 24px; overflow: hidden; box-sizing: border-box;
+    background: rgba(255,255,255,.97); box-shadow: 0 2px 10px rgba(28,28,26,.18);
+    display: flex; align-items: center; padding-right: 4px;
+  }
+  .grp-rename .cap { width: 48px; height: 48px; flex: none; display: inline-flex; align-items: center; justify-content: center; color: #2c5f94; }
+  .grp-rename .cap svg { width: 20px; height: 20px; }
+  .grp-rename input {
+    flex: 1 1 auto; min-width: 0; font: 14px/1.4 ui-monospace, "SF Mono", Menlo, monospace; color: var(--text);
+    border: none; outline: none; background: transparent; padding: 0 6px;
+  }
+  .grp-rename button {
+    width: 40px; height: 40px; border-radius: 50%; border: none; background: transparent; color: #2c5f94; cursor: pointer;
+    flex: none; display: inline-flex; align-items: center; justify-content: center; padding: 0;
+  }
+  .grp-rename button:hover { background: #e3ecf7; }
+  .grp-rename button svg { width: 16px; height: 16px; }
+  /* 切仓库、切对比要跳页面，服务端可能要索引几秒。盖一层转圈，别让人以为没反应 */
+  .loading {
+    position: fixed; inset: 0; z-index: 100; display: none; align-items: center; justify-content: center; gap: 12px;
+    background: rgba(251,251,250,.82); font-size: 15px; color: var(--text);
+  }
+  .loading.on { display: flex; }
+  .spin { width: 18px; height: 18px; border: 2px solid #b9d0ea; border-top-color: #2c5f94; border-radius: 50%; animation: spin .8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  /* 页头第二行：面包屑（固定在页头，不跟图动）· 当前页的基础信息 · 图例。
+     能点的段是蓝色、悬停有底色；最后一段是当前页，加粗黑色 */
+  /* 面包屑做成一条带底色的导航条：最前面一个定位图标，能点的段是白底蓝字的块，当前页是深蓝色的块，
+     一眼能看出这是一条路径、哪几段能点。原来就是一行字，混在旁边的说明里认不出来 */
+  .crumb {
+    display: inline-flex; align-items: center; gap: 3px;
+    /* 不换行；空间不够时自己缩短，能点的段先缩，当前页那段不缩 */
+    flex: 0 1 auto; min-width: 0; overflow: hidden;
+    padding: 3px 6px 3px 9px; background: #f4f6f9; border: 1px solid #dfe5ec; border-radius: 8px;
+    font-size: 14px; font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  }
+  .crumb-pin { width: 14px; height: 14px; margin-right: 3px; flex: none; color: #2c5f94; }
+  .crumb-item {
+    color: #2c5f94; cursor: pointer; font-weight: 600;
+    padding: 2px 9px; border-radius: 5px; background: #fff; border: 1px solid #c3d6ea;
+    flex: 0 1 auto; max-width: 420px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .crumb-item:hover { background: #e3ecf7; border-color: #2c5f94; color: #1c4f86; }
+  /* 当前段带着这一页选中的东西时可以点：点了取消选中 */
+  .crumb-cur.clickable { cursor: pointer; }
+  .crumb-cur.clickable:hover { background: #1c4f86; }
+  .crumb-sep { flex: none; color: #9aa5b1; margin: 0 2px; font-weight: 700; }
+  .crumb-cur {
+    color: #fff; font-weight: 700; padding: 2px 10px; border-radius: 5px; background: #2c5f94;
+    flex: none; max-width: 520px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  main { display: flex; flex: 1 1 auto; min-height: 0; }
+  #stage { flex: 1; position: relative; overflow: hidden; cursor: grab; }
+  #stage.dragging { cursor: grabbing; }
+  #stage svg { display: block; width: 100%; height: 100%; }
+  /* 图例和操作说明放在页头第二行的最右边，上下两行，信息集中在一处。
+     原来操作说明浮在画布左下角、图例在页头右边，两处分开 */
+  .summary-row { display: flex; align-items: center; gap: 4px 18px; flex-wrap: nowrap; margin-top: 8px; }
+  /* 窗口窄到放不下时才允许换行（手机、很窄的分栏） */
+  @media (max-width: 1000px) {
+    .head-row, .summary-row { flex-wrap: wrap; }
+    .crumb { flex-wrap: wrap; overflow: visible; }
+    .summary, #help { flex: none; white-space: normal; overflow: visible; }
+  }
+  #help { margin-left: auto; display: flex; flex-direction: column; align-items: flex-end; gap: 2px; flex: 0 2 auto; min-width: 0; overflow: hidden; font-size: 12.5px; color: var(--muted); }
+  #legend { display: inline-flex; align-items: center; white-space: nowrap; }
+  body.viewing-code #legend { display: none; }
+  #hint { white-space: nowrap; }
+  #legend span { display: inline-flex; align-items: center; margin-right: 14px; }
+  #legend [hidden] { display: none; }
+  #legend i {
+    width: 10px; height: 10px; border-radius: 2px; margin-right: 5px;
+    display: inline-block; border: 1px solid var(--node-line); background: var(--node);
+  }
+  #legend i.changed { border-color: var(--changed-line); background: var(--changed); }
+  #legend i.far-line { border: none; border-top: 2px solid #d2dde6; border-radius: 0; height: 0; background: none; }
+  #legend i.new { border-color: #b9cfe6; background: #e3ecf7; }
+
+  #panelResize {
+    width: 5px; flex: none; cursor: col-resize;
+    background: transparent; margin-left: -2px; margin-right: -2px; z-index: 5;
+    transition: background .15s;
+  }
+  #panelResize:hover { background: #b9d0ea; }
+  aside {
+    width: var(--panel-w, 360px); flex: none; overflow-y: auto;
+    background: var(--panel); border-left: 1px solid var(--line);
+    padding: 18px 20px 40px;
+  }
+  .empty { color: var(--muted); font-size: 14px; margin-top: 8px; }
