@@ -1,5 +1,6 @@
 // ---------- 图和右栏互相指认 ----------
 // 鼠标放在图上的包、线上，或者右栏的包行上，两边的对应元素一起亮，方便对照。
+// 悬停一个包等于悬停它的线：包和它的线一起亮；线是合并成一条车道的，整条车道一起亮。
 // 移开就恢复，不影响选中。图上的包和右栏的包行都带着 data-pkg，靠它互找。
 let hoverEls = [];
 function setHoverEls(els) {
@@ -14,7 +15,34 @@ const pkgEls = p => [
   ...gBoxes.querySelectorAll(`g[data-pkg="${CSS.escape(p)}"]`),
   ...panel.querySelectorAll(`[data-pkg="${CSS.escape(p)}"]`),
 ];
-const hoverPkg = p => setHoverEls(pkgEls(p));
+// 图上亮着的线里，一头是这个包的。暗的线不算：暗的线太多，一碰就亮反而分不清
+const linesOfPkg = p => [...gLinks.querySelectorAll('.dep-svg.on'), ...gBoxes.querySelectorAll('.dep-svg.on')]
+  .filter(l => dataOf(l, 'data-from') === p || dataOf(l, 'data-to') === p);
+// 组内的线按车道分段画（见 drawIntra）：每段带 data-lane，空格分开的几个编号表示这一段是几条车道合用的
+const laneIds = line => dataOf(line, 'data-lane').split(' ').filter(Boolean);
+// 这几条车道的全部段
+const laneSegs = ids => [...gBoxes.querySelectorAll('.dep-svg[data-lane]')]
+  .filter(s => dataOf(s, 'data-lane').split(' ').some(id => ids.includes(id)));
+// 一条车道是一个整体：它的全部段，加上箭头指的包和每一段横线的来源包，一起亮
+const hoverLane = ids => {
+  const segs = laneSegs(ids), pkgs = new Set();
+  segs.forEach(s => ['data-from', 'data-to'].forEach(k => { const v = dataOf(s, k); if (v) pkgs.add(v); }));
+  setHoverEls([...[...pkgs].flatMap(pkgEls), ...segs]);
+};
+// 悬停一个包：包自己、它的线、这些线另一头的包都亮。它的线里属于合并车道的，整条车道一起亮；
+// 同一条车道里别的来源包不亮。默认状态下 quiet 的线靠 lit 提亮（见 quietHover），这里不加 hover
+const hoverPkg = p => {
+  const own = linesOfPkg(p), ids = new Set(), pkgs = new Set([p]);
+  own.forEach(l => {
+    laneIds(l).forEach(id => ids.add(id));
+    ['data-from', 'data-to'].forEach(k => { const v = dataOf(l, k); if (v) pkgs.add(v); });
+  });
+  const quiet = svg.classList.contains('quiet-links');
+  // 它的线 = 车道的全部段（有合并车道的话）+ 它自己那些不在车道里的线
+  const lines = new Set(ids.size ? laneSegs([...ids]) : []);
+  own.forEach(l => lines.add(l));
+  setHoverEls([...[...pkgs].flatMap(pkgEls), ...[...lines].filter(l => !quiet || !l.classList.contains('quiet'))]);
+};
 const hoverGraph = ev => {
   if (mode !== 'focus') return;
   const line = ev.target.closest('.dep-svg');
@@ -27,6 +55,8 @@ const hoverGraph = ev => {
   if (line) {
     // 只有亮着的线才响应悬停：暗的线太多，一碰就亮反而分不清。暗的线在样式里已经不接收鼠标
     if (!line.classList.contains('on')) { setHoverEls([]); return; }
+    // 组内的线：放在这条车道的任何一段上，整条车道和它连着的包一起亮
+    if (laneIds(line).length) { hoverLane(laneIds(line)); return; }
     // 线：它自己和两头的包
     setHoverEls([...pkgEls(dataOf(line, 'data-from')), ...pkgEls(dataOf(line, 'data-to')), line]);
     return;
@@ -36,14 +66,26 @@ const hoverGraph = ev => {
 };
 gBoxes.addEventListener('mouseover', hoverGraph);
 gLinks.addEventListener('mouseover', hoverGraph);
+// 从包或线上移到舞台的空白处：线组和框组收不到这次移入，由舞台来清掉
+stage.addEventListener('mouseover', hoverGraph);
 stage.addEventListener('mouseleave', () => setHoverEls([]));
 panel.addEventListener('mouseover', ev => {
   const r = ev.target.closest('[data-pkg]');
-  if (r) hoverPkg(dataOf(r, 'data-pkg')); else setHoverEls([]);
+  // 右栏的包行和图上的包同一个办法；默认状态下它的线也提亮
+  if (r) { const p = dataOf(r, 'data-pkg'); hoverPkg(p); quietPkgHover(p); } else { setHoverEls([]); quietHover(null); }
 });
-panel.addEventListener('mouseleave', () => setHoverEls([]));
+panel.addEventListener('mouseleave', () => { setHoverEls([]); quietHover(null); });
 
-openFromURL();
+// 第一次打开也是「按地址把页面落到对应的状态」，和浏览器的前进后退一样对待：恢复的中途不往历史里写，
+// 恢复完了当前这条历史才是起点。不然按地址开着的文件窗口会被当成「刚打开窗口」，多压一条历史
+restoring = true;
+try {
+  openFromURL();
+} finally {
+  restoring = false;
+}
+syncHistory();
+renderCrumb();
 window.addEventListener('resize', () => { if (mode === 'focus') fitFocus(); else fit(); });
 // 舞台只变高不变宽（页头换行、面板折行），说明页头占了更多或更少的地方：把图反向挪同样的距离，
 // 它在屏幕上的位置就不动，不会「跳」一下。宽也变了的是窗口在拖，那归上面的 resize 管，这里不动

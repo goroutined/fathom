@@ -5,6 +5,7 @@ package store
 // cache list 靠它把目录翻译成人话，页面上的「最近打开」也靠它。
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -228,20 +229,47 @@ func Entries() ([]CacheEntry, error) {
 	return out, nil
 }
 
-// SnapshotsAt 数某个库文件里两类快照各有多少个。
-func SnapshotsAt(dbFile, lang string) (commit, worktree int) {
+// SnapshotStat 是一个库文件的概况，cache list 用它说清「这个库有多少快照、是哪一版规则生成的」。
+type SnapshotStat struct {
+	Commit   int   // 提交快照数
+	Worktree int   // 工作区快照数
+	Staged   int   // 暂存区快照数
+	Rules    []int // 库里出现过的插件规则版本，从小到大。库里没有快照时为空
+}
+
+// SnapshotsAt 数某个库文件里两类快照各有多少个，并列出生成它们的规则版本。
+//
+// 只读：不建表，也不因为表结构版本不同就重建。cache list 是来看缓存的，
+// 顺手重建的话，另一个版本的服务正在用的缓存就被它删了。文件不存在或者读不出快照表，
+// 当没有快照；表里还没有规则版本这一列（这个功能上线前建的库），只报数量、不报版本。
+func SnapshotsAt(dbFile string) SnapshotStat {
 	if _, err := os.Stat(dbFile); err != nil {
-		return 0, 0
+		return SnapshotStat{}
 	}
-	s, err := openPath(dbFile, lang)
+	db, err := sql.Open("sqlite", dbFile)
 	if err != nil {
-		return 0, 0
+		return SnapshotStat{}
 	}
-	defer s.Close()
-	for kind, dst := range map[string]*int{KindCommit: &commit, KindWorktree: &worktree} {
-		if err := s.db.QueryRow(`SELECT count(*) FROM snapshots WHERE kind=?`, kind).Scan(dst); err != nil {
-			return 0, 0
+	defer db.Close()
+
+	var stat SnapshotStat
+	for kind, dst := range map[string]*int{KindCommit: &stat.Commit, KindWorktree: &stat.Worktree, KindStaged: &stat.Staged} {
+		if err := db.QueryRow(`SELECT count(*) FROM snapshots WHERE kind=?`, kind).Scan(dst); err != nil {
+			return SnapshotStat{}
 		}
 	}
-	return commit, worktree
+	rows, err := db.Query(`SELECT DISTINCT rules FROM snapshots ORDER BY rules`)
+	if err != nil {
+		return stat
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var v int
+		if err := rows.Scan(&v); err != nil {
+			return stat
+		}
+		stat.Rules = append(stat.Rules, v)
+	}
+	// 版本读到一半出错也不影响已经读到的数量
+	return stat
 }

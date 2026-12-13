@@ -22,6 +22,25 @@ type Source interface {
 	Lang() string
 }
 
+// RuleVersioned 是插件可选提供的能力：报自己的规则版本。
+//
+// 规则指会改变「同一个仓库索引出什么图」的处理方式：哪些目录跳过、测试代码怎么算、
+// 导入和引用怎么解析。规则变了就把版本号加一：快照库只认同一个版本下生成的快照，
+// 旧缓存会自动作废、重新生成，用户不用清缓存。只是修问题、改性能而没有改产出的，不用动。
+// 插件不用 import 这个包，给自己的插件类型加上同名方法就算实现了。
+type RuleVersioned interface {
+	// RuleVersion 返回规则版本。
+	RuleVersion() int
+}
+
+// RuleVersion 返回插件的规则版本。插件没有实现 RuleVersioned 时按 0 算，行为和以前一样。
+func RuleVersion(src Source) int {
+	if v, ok := src.(RuleVersioned); ok {
+		return v.RuleVersion()
+	}
+	return 0
+}
+
 // Build 用指定的语言插件索引 root。
 func Build(ctx context.Context, src Source, root string) (*schema.Graph, error) {
 	if src == nil {

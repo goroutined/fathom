@@ -86,6 +86,9 @@ type Edge struct {
 	Kind EdgeKind `json:"kind"`
 	// Count 是这条边在源码里出现的次数，用于权重和排序。
 	Count int `json:"count"`
+	// TypeOnly 表示这条导入只是为了类型：编译以后不存在，运行时并不依赖对方。
+	// 只对 EdgeImports 有意义；语言里没有这种写法的（Go、Java）不设。
+	TypeOnly bool `json:"typeOnly,omitempty"`
 }
 
 // Graph 是一次索引的完整结果。
@@ -98,4 +101,13 @@ type Graph struct {
 	Module string `json:"module,omitempty"`
 	Nodes  []Node `json:"nodes"`
 	Edges  []Edge `json:"edges"`
+	// Entries 是启动入口所在的包，用包的 ID。分层从这些包出发算「离入口多远」；
+	// 插件报不出来就留空，引擎退回「没人导入的算入口」。
+	// Go 是 package main 所在的目录，TS 是 package.json 的 main、bin 和 scripts 指到的文件所在的包，
+	// Java 是含 main 方法的类所在的包。
+	Entries []string `json:"entries,omitempty"`
+	// LibEntries 是库对外的入口所在的包，用包的 ID：它不是程序的起点，但别的仓库使用它的时候从这里进来，
+	// 例如 TS 里库包的 main、exports 指到源码的那个文件所在的包。它和 Entries 一样算「根」：
+	// 从它走得到的代码不算「未连到入口」。Go、Java 的插件不报。
+	LibEntries []string `json:"libEntries,omitempty"`
 }

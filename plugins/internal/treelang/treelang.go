@@ -1,8 +1,9 @@
-// Package treelang 是基于 tree-sitter 的语言插件共用的基础设施。
+// Package treelang 是三个语言插件共用的基础设施。
 //
-// 只有「和语言无关」的东西放这里：解析器的创建、源码文件的收集、语法树节点的薄封装、
-// 节点和边的去重、作用域链。语法树里节点的含义（哪个节点是函数、哪个是导入）各语言插件自己解释，
-// 这个包不认识任何语法。
+// 只有「和语言无关」的东西放这里：解析器的创建、源码文件的收集（包括哪些目录不进地图）、
+// 测试文件的标记、语法树节点的薄封装、节点和边的去重、作用域链。
+// 语法树里节点的含义（哪个节点是函数、哪个是导入）各语言插件自己解释，这个包不认识任何语法。
+// Go 插件不用这里的解析器（它走 go list），只和另外两个插件共用「哪些目录不进地图」和测试文件的标记。
 //
 // 解析引擎是 gotreesitter：tree-sitter 的纯 Go 运行时。它加载的语法表和官方 C 运行时是同一份，
 // 解析出来的树一致，但不需要 cgo，fathom 因此能关掉 cgo 构建、直接交叉编译。
@@ -14,6 +15,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -126,25 +128,75 @@ func (n *Node) StartPoint() (row, col int) {
 // Text 是节点的文本。
 func (n *Node) Text(src []byte) string { return n.n.Text(src) }
 
+// NotProductDirs 是「不是产品」的目录名：示例、基准、固定数据、故事书。
+//
+// 这些目录里的代码没有谁依赖，进了地图只会浮到最上面被当成入口，所以默认整棵不进地图。
+// 叫 test、tests 的目录故意不在这里：那种目录里经常是真的辅助包；测试代码另有归并规则
+// （算被测包的测试文件，见 AttrTest）。
+//
+// 名单在这里，怎么对路径由各插件定：JS/TS 和 Go 直接对目录段；Java 的包名会映成目录
+// （com.example.app 的目录里就有一个叫 example 的段），所以 Java 只拿它对包路径以外的目录段。
+var NotProductDirs = map[string]bool{
+	"examples":     true,
+	"example":      true,
+	"benchmarks":   true,
+	"benchmark":    true,
+	"__fixtures__": true,
+	"fixtures":     true,
+	"__mocks__":    true,
+	".storybook":   true,
+	"stories":      true,
+}
+
+// HasNotProductDir 报告相对路径里有没有「不是产品」的目录段。
+// JS/TS 插件把它并进 WalkFiles 的跳过名单，Go 插件不走 WalkFiles（包列表来自 go list），靠它排除包。
+func HasNotProductDir(rel string) bool {
+	for _, seg := range strings.Split(filepath.ToSlash(rel), "/") {
+		if NotProductDirs[seg] {
+			return true
+		}
+	}
+	return false
+}
+
+// AttrTest 是测试文件节点上的属性键，值固定为 "true"。
+//
+// 三个插件一个规矩：测试代码不单独成包、不产生依赖，只建一个文件节点挂在被它测试的那个包下
+// （Go 是目录下的 _test.go，JS/TS 是 __tests__ 目录和 *.test.* 这类文件，Java 是 src/test 下的源码）。
+// 内核不解释这个属性，页面以后靠它给文件打「测试」的标记。
+const AttrTest = "test"
+
+// TestAttrs 返回测试文件节点该带的属性。
+func TestAttrs() map[string]string { return map[string]string{AttrTest: "true"} }
+
 // WalkFiles 收集 root 下扩展名在 exts 里的源码文件，返回相对仓库根的路径（斜杠分隔、已排序）。
 //
-// skipDir 里的目录和以点开头的目录整棵跳过；skipExtra 让插件按位置再排除一些目录，可以为空。
+// skipDir 里的目录、以点开头的目录、被 git 忽略的目录整棵跳过；
+// skipExtra 让插件按位置再排除一些目录，可以为空。仓库根目录本身永远不跳过。
 // 符号链接也不进，依赖目录里的环走不出来。
 // 顺序固定是为了让后面「先到先得」的去重结果在两次索引间保持一致。
 func WalkFiles(root string, exts, skipDir map[string]bool, skipExtra func(relDir string) bool) ([]string, error) {
 	var out []string
+	ignored := ignoredDirs(root)
 	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil
 		}
 		if d.IsDir() {
 			name := d.Name()
-			if p != root && (skipDir[name] || strings.HasPrefix(name, ".")) {
-				return filepath.SkipDir
-			}
-			if p != root && skipExtra != nil {
+			if p != root {
+				if skipDir[name] || strings.HasPrefix(name, ".") {
+					return filepath.SkipDir
+				}
 				rel, err := filepath.Rel(root, p)
-				if err == nil && skipExtra(filepath.ToSlash(rel)) {
+				if err != nil {
+					return nil
+				}
+				rel = filepath.ToSlash(rel)
+				if ignored[rel] {
+					return filepath.SkipDir
+				}
+				if skipExtra != nil && skipExtra(rel) {
 					return filepath.SkipDir
 				}
 			}
@@ -165,6 +217,47 @@ func WalkFiles(root string, exts, skipDir map[string]bool, skipExtra func(relDir
 	}
 	sort.Strings(out)
 	return out, nil
+}
+
+// ignoredDirs 问 git：root 下哪些目录是被忽略的。
+//
+// 打包和编译出来的目录（release/win-unpacked、dist-electron、bundle……）名字五花八门，按名字列不全；
+// 按名字猜又会误伤源码，有的仓库 scripts/release 是发版脚本。它们稳定的共同点是「不进版本库」，
+// 所以直接问 git，而不是猜名字。只取整个目录被忽略的条目；单个被忽略的文件由扩展名规则去管。
+// root 不在 git 仓库里（一路往上都没有 .git）、没装 git、或者命令失败时返回空表，这时只靠名字规则。
+func ignoredDirs(root string) map[string]bool {
+	if !underGit(root) {
+		return nil
+	}
+	out, err := exec.Command("git", "-C", root, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory").Output()
+	if err != nil {
+		return nil
+	}
+	var dirs map[string]bool
+	for _, entry := range strings.Split(string(out), "\x00") {
+		// 目录条目以斜杠结尾；空串来自结尾的分隔符
+		if !strings.HasSuffix(entry, "/") {
+			continue
+		}
+		if dirs == nil {
+			dirs = map[string]bool{}
+		}
+		dirs[filepath.ToSlash(strings.TrimSuffix(entry, "/"))] = true
+	}
+	return dirs
+}
+
+// underGit 报告 root 是不是在某个 git 仓库里：从 root 往上找 .git，找到就算。
+// 不在仓库里就不去起 git 进程。
+func underGit(root string) bool {
+	for dir := root; ; dir = filepath.Dir(dir) {
+		if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
+			return true
+		}
+		if parent := filepath.Dir(dir); parent == dir {
+			return false
+		}
+	}
 }
 
 // EachFile 把每个源码文件读出来、解析成树交给 handle，处理完立刻释放树。
@@ -222,9 +315,10 @@ func Text(n *Node, src []byte) string {
 }
 
 type edgeKey struct {
-	from string
-	to   string
-	kind schema.EdgeKind
+	from     string
+	to       string
+	kind     schema.EdgeKind
+	typeOnly bool
 }
 
 // Builder 收集一次索引里的节点和边。
@@ -297,6 +391,23 @@ func (b *Builder) Edge(from, to string, kind schema.EdgeKind, n int) {
 	b.edges = append(b.edges, schema.Edge{From: from, To: to, Kind: kind, Count: n})
 }
 
+// TypeEdge 加一条只为类型的导入边（Edge.TypeOnly）：编译以后不存在，运行时并不依赖对方。
+//
+// 同一对包之间值导入和仅类型导入各记一条，互不吞并：值的那条照旧走 Edge，次数分开数，
+// 看运行时依赖的把 TypeOnly 的边去掉，剩下的就是完整的值依赖。只有语言里有这种写法的插件会调用（现在是 JS/TS）。
+func (b *Builder) TypeEdge(from, to string, n int) {
+	if from == "" || to == "" || from == to {
+		return
+	}
+	k := edgeKey{from: from, to: to, kind: schema.EdgeImports, typeOnly: true}
+	if i, ok := b.eix[k]; ok {
+		b.edges[i].Count += n
+		return
+	}
+	b.eix[k] = len(b.edges)
+	b.edges = append(b.edges, schema.Edge{From: from, To: to, Kind: schema.EdgeImports, Count: n, TypeOnly: true})
+}
+
 // Package 登记一个包节点。已存在就什么都不做：内部包和外部包可能都只建一次，
 // 谁先到不重要，但后来者不能把先到的分组冲掉。
 func (b *Builder) Package(id, name, pkg string, group []string, pos schema.Position, external bool) {
@@ -326,7 +437,11 @@ func (b *Builder) Graph(lang string) *schema.Graph {
 		if b.edges[i].To != b.edges[j].To {
 			return b.edges[i].To < b.edges[j].To
 		}
-		return b.edges[i].Kind < b.edges[j].Kind
+		if b.edges[i].Kind != b.edges[j].Kind {
+			return b.edges[i].Kind < b.edges[j].Kind
+		}
+		// 同一对包之间值的边排在仅类型的边前面
+		return !b.edges[i].TypeOnly && b.edges[j].TypeOnly
 	})
 	return &schema.Graph{Lang: lang, Root: b.root, Module: b.module, Nodes: b.nodes, Edges: b.edges}
 }

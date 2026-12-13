@@ -10,6 +10,10 @@
 //   - 导入边来自 import 语句，另外对别的包里类型的引用也会补一条，全限定名不用 import 也能引用。
 //   - Java 是静态类型的，参数、局部变量、字段上写的类型足够解析绝大多数 x.m() 调用，
 //     沿 extends/implements 链找方法；推断类型（var、泛型推断、链式调用）解析不了，不建边。
+//
+// 测试代码和另两种语言一个规矩：src/test 下的源码算被测包的测试文件，只建文件节点，
+// 不建符号、不产生依赖。包名在主代码里不存在（只有测试才有的包名）时不进地图。
+// 示例、基准、固定数据目录也和另两种语言一样不进地图；名单在 treelang，这里只拿它对包路径以外的目录段。
 package javaplugin
 
 import (
@@ -37,6 +41,12 @@ func New() *Plugin { return &Plugin{} }
 // Lang 返回语言名，写进 Graph.Lang，页面按它挑语法高亮规则。
 func (p *Plugin) Lang() string { return "java" }
 
+// RuleVersion 返回插件的规则版本，内核靠它让旧快照自动作废（接口是 engine/internal/index 里的 RuleVersioned，这里不用 import）。
+// 每改一次会影响产出的规则就加一：哪些目录跳过、测试代码怎么算、导入和引用怎么解析；
+// plugins/internal/treelang 里影响 java、ts 产出的改动，两个插件都要加。只修问题、改性能而不改产出的不用动。
+// 现在的规则（版本 2）：src/test 下的源码只建文件节点，示例等目录不进地图，含 main 方法的类所在的包报成入口。
+func (p *Plugin) RuleVersion() int { return 2 }
+
 // Match 让插件自己认领仓库：根目录有 Maven 或 Gradle 的构建文件就是 Java 项目。
 func (p *Plugin) Match(root string) bool {
 	for _, f := range []string{"pom.xml", "build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts"} {
@@ -51,6 +61,34 @@ var (
 	javaExts = map[string]bool{".java": true}
 	javaSkip = map[string]bool{"build": true, "out": true, "target": true, "bin": true, "node_modules": true}
 )
+
+// isTestSource 报告一个源码文件是不是在测试源码根 src/test 下（Maven 和 Gradle 的约定）。
+func isTestSource(rel string) bool {
+	parts := strings.Split(rel, "/")
+	for i := 0; i+1 < len(parts); i++ {
+		if parts[i] == "src" && parts[i+1] == "test" {
+			return true
+		}
+	}
+	return false
+}
+
+// inNotProductDir 报告一个源码文件是不是落在「不是产品」的目录里（示例、基准、固定数据，名单在 treelang）。
+//
+// 只拿名单去对包路径以外的目录段。Java 的包名会映成目录，com.example.app 的目录里就有一个叫 example 的段，
+// 按整条路径匹配会把这类包整个误伤。包路径的段数就是包名里的段数，从目录末尾数出来，
+// 剩下的前缀才是模块和源码根。目录不比包路径长（包名和目录对不上）时没有前缀可查，不排除。
+func inNotProductDir(rel, pkg string) bool {
+	segs := strings.Split(path.Dir(rel), "/")
+	n := 0
+	if pkg != "(default)" {
+		n = strings.Count(pkg, ".") + 1
+	}
+	if n >= len(segs) {
+		return false
+	}
+	return treelang.HasNotProductDir(strings.Join(segs[:len(segs)-n], "/"))
+}
 
 // constructorName 是构造器在图里的名字；重载时后面会带参数类型。
 const constructorName = "constructor"
@@ -68,6 +106,7 @@ func (p *Plugin) Index(ctx context.Context, root string) (*schema.Graph, error) 
 		b:           treelang.NewBuilder(root, mavenModule(root)),
 		pkgOfFile:   map[string]string{},
 		pkgDir:      map[string]string{},
+		testFiles:   map[string]string{},
 		top:         map[string]map[string]string{},
 		nested:      map[string]map[string]string{},
 		parentType:  map[string]string{},
@@ -79,11 +118,14 @@ func (p *Plugin) Index(ctx context.Context, root string) (*schema.Graph, error) 
 		superNames:  map[string][]superRef{},
 		supers:      map[string][]string{},
 		methodAt:    map[string]map[int]string{},
+		entryPkgs:   map[string]bool{},
 	}
 	if err := x.run(); err != nil {
 		return nil, err
 	}
-	return x.b.Graph(p.Lang()), nil
+	g := x.b.Graph(p.Lang())
+	g.Entries = x.entries()
+	return g, nil
 }
 
 // methodInfo 是一个方法或构造器。
@@ -116,6 +158,7 @@ type indexer struct {
 	files     []string
 	pkgOfFile map[string]string // 文件 -> 包名
 	pkgDir    map[string]string // 包 -> 第一次见到它的目录
+	testFiles map[string]string // 测试源码 -> 包名，等主代码的包都见齐了再决定挂到哪
 
 	top         map[string]map[string]string // 包 -> 顶层类型名 -> 类型 ID
 	nested      map[string]map[string]string // 外围类型 ID -> 嵌套类型名 -> 类型 ID
@@ -129,6 +172,7 @@ type indexer struct {
 	supers      map[string][]string       // 类型 ID -> 父类型 ID
 	methodAt    map[string]map[int]string // 文件 -> 方法声明起始字节 -> 方法 ID
 	prefix      []string                  // 所有包共有的前缀，分组时去掉
+	entryPkgs   map[string]bool           // 含 main 方法的类所在的包，启动入口
 }
 
 func (x *indexer) run() error {
@@ -137,8 +181,16 @@ func (x *indexer) run() error {
 		return err
 	}
 	// 第一遍：包、文件、类型、方法，记下导入和继承。树处理完就释放，不攒到第二遍。
+	// 测试源码和不是产品的目录里的文件只在第一遍里看一眼，不登记，第二遍不用再解析。
 	if err := treelang.EachFile(x.ctx, x.root, files, x.parserFor, nil, x.scanFile); err != nil {
 		return err
+	}
+	// 登记过包名的才是主代码
+	var main []string
+	for _, f := range files {
+		if _, ok := x.pkgOfFile[f]; ok {
+			main = append(main, f)
+		}
 	}
 
 	// 包节点这时候才能建：分组要去掉公共前缀，前缀得看齐所有包才知道。
@@ -155,6 +207,7 @@ func (x *indexer) run() error {
 		}
 		x.b.Package(packageID(p), name, p, groupUnder(p, x.prefix), schema.Position{File: x.pkgDir[p]}, false)
 	}
+	x.addTestFiles()
 
 	// 父类型名字解析成 ID：方法查找要沿继承链走，链必须先连好。
 	ids := make([]string, 0, len(x.superNames))
@@ -171,7 +224,7 @@ func (x *indexer) run() error {
 	}
 
 	// 第二遍：类型头、字段、方法体里的引用和调用。树是重新解析的。
-	return treelang.EachFile(x.ctx, x.root, files, x.parserFor, nil, x.linkFile)
+	return treelang.EachFile(x.ctx, x.root, main, x.parserFor, nil, x.linkFile)
 }
 
 // parserFor 只有一种语法，返回同一个解析器。
@@ -333,6 +386,14 @@ func (x *indexer) scanFile(rel string, src []byte, tree *treelang.Tree) error {
 	if pkg == "" {
 		pkg = "(default)"
 	}
+	if inNotProductDir(rel, pkg) {
+		return nil
+	}
+	if isTestSource(rel) {
+		// 测试源码不成包、不建符号：只记下包名，等主代码的包都见齐了再挂到同名的包上
+		x.testFiles[rel] = pkg
+		return nil
+	}
 	x.pkgOfFile[rel] = pkg
 	if _, ok := x.pkgDir[pkg]; !ok {
 		x.pkgDir[pkg] = path.Dir(rel)
@@ -346,6 +407,28 @@ func (x *indexer) scanFile(rel string, src []byte, tree *treelang.Tree) error {
 		x.collectType(t, pkg, "", "", rel, src)
 	}
 	return nil
+}
+
+// addTestFiles 把测试源码挂到同名的包上，只建文件节点和一条包含边。
+// 主代码里没有这个包名（只有测试才有的包）时不进地图，也不为它建包。
+// 顺序固定，两个快照之间节点的登记顺序才一致。
+func (x *indexer) addTestFiles() {
+	files := make([]string, 0, len(x.testFiles))
+	for rel := range x.testFiles {
+		files = append(files, rel)
+	}
+	sort.Strings(files)
+	for _, rel := range files {
+		pkg := x.testFiles[rel]
+		if _, ok := x.pkgDir[pkg]; !ok {
+			continue
+		}
+		x.b.Add(schema.Node{
+			ID: "file:" + rel, Kind: schema.KindFile, Name: path.Base(rel), Pkg: pkg,
+			Position: schema.Position{File: rel, Line: 1, Column: 1}, Attrs: treelang.TestAttrs(),
+		})
+		x.b.Edge(packageID(pkg), "file:"+rel, schema.EdgeContains, 1)
+	}
 }
 
 // scanImport 解析一条 import 语句。static 和 * 是匿名节点，得挨个子节点看，不能只看具名的。
@@ -578,12 +661,69 @@ func (x *indexer) collectMembers(body *treelang.Node, pkg, full, id string, owne
 		x.methods[id][pm.name] = append(x.methods[id][pm.name], methodInfo{
 			id: mid, arity: arity(pm.decl), params: params,
 		})
+		// 程序入口：public static void main(String[] args)。测试源码不收集方法，测试里的 main 进不来
+		if isMainMethod(pm.decl, src) {
+			x.entryPkgs[pkg] = true
+		}
 		// 声明节点的起始字节在文件内唯一，第二遍重新解析后位置不变，靠它找回方法 ID
 		if x.methodAt[rel] == nil {
 			x.methodAt[rel] = map[int]string{}
 		}
 		x.methodAt[rel][pm.decl.StartByte()] = mid
 	}
+}
+
+// isMainMethod 报告一个方法声明是不是 Java 的程序入口：public static void main(String[] args)，
+// 可变参数的 main(String... args) 也算。返回类型、修饰符、形参类型都要对上，重载出别的 main 不算。
+func isMainMethod(decl *treelang.Node, src []byte) bool {
+	if txt(decl.ChildByFieldName("name"), src) != "main" || txt(decl.ChildByFieldName("type"), src) != "void" {
+		return false
+	}
+	if !hasModifier(decl, src, "public") || !hasModifier(decl, src, "static") {
+		return false
+	}
+	ps := decl.ChildByFieldName("parameters")
+	if ps == nil || ps.NamedChildCount() != 1 {
+		return false
+	}
+	switch p := ps.NamedChild(0); p.Kind() {
+	case "formal_parameter":
+		return txt(p.ChildByFieldName("type"), src) == "String[]"
+	case "spread_parameter":
+		// 可变参数没有 type 字段，第一个具名子节点就是类型
+		for _, c := range named(p) {
+			return c.Kind() == "type_identifier" && txt(c, src) == "String"
+		}
+	}
+	return false
+}
+
+// hasModifier 看声明有没有某个修饰关键字（public、static 这些）。
+func hasModifier(decl *treelang.Node, src []byte, keyword string) bool {
+	for _, c := range named(decl) {
+		if c.Kind() != "modifiers" {
+			continue
+		}
+		for i := 0; i < c.ChildCount(); i++ {
+			if c.Child(i).Kind() == keyword {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// entries 把含 main 方法的类所在的包列成启动入口，去重、按包 ID 排序；没有就返回 nil，引擎退回「没人导入的算入口」。
+func (x *indexer) entries() []string {
+	if len(x.entryPkgs) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(x.entryPkgs))
+	for pkg := range x.entryPkgs {
+		out = append(out, packageID(pkg))
+	}
+	sort.Strings(out)
+	return out
 }
 
 // arity 数形参个数。

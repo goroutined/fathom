@@ -19,6 +19,25 @@
   .phead .counts { margin-top: 6px; }
   .phead-go { display: inline-block; margin-top: 8px; font-size: 13.5px; color: #2c5f94; cursor: pointer; }
   .phead-go:hover { text-decoration: underline; }
+  /* 含入口包的模块：类型那一行多一个「入口」标签，样子和图上框里的标记一样（描边、不填色），字和类型那几个字同一家族 */
+  .phead-tag {
+    flex: none; padding: 0 5px 0 6px; border: 1px solid currentColor; border-radius: 3px;
+    font: 600 11.5px/17px -apple-system, "PingFang SC", system-ui, sans-serif; letter-spacing: 2px;
+  }
+  .phead-tag.lib { border-style: dashed; }
+  /* 自定义分组的名字（标注文件里的键）：头部下面一小格，默认收着，只露一行小字；点开是一个输入框（见 splitKeyBox）。
+     它是次要的，字小、颜色淡，但点得到的面积不小 */
+  .split-key { margin: 0 0 4px; }
+  .split-key summary {
+    font-size: 13px; line-height: 1.6; color: var(--muted); cursor: pointer; padding: 3px 0; user-select: none;
+  }
+  .split-key summary:hover { color: #2c5f94; text-decoration: underline; }
+  .split-key-input {
+    display: block; width: min(100%, 280px); margin: 2px 0 6px; padding: 5px 8px;
+    font: 14px/1.4 ui-monospace, "SF Mono", Menlo, monospace; color: var(--text);
+    border: 1px solid var(--line); border-radius: 4px; background: #fff;
+  }
+  .split-key-input:focus { outline: none; border-color: #2c5f94; }
   /* 依赖列表里的模块小标题：带一个「组」字，和下面「包」的行区分 */
   .grp-head {
     display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); margin: 8px 0 2px;

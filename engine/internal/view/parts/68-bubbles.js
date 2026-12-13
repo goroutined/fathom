@@ -33,7 +33,9 @@ function popOut(el, fromX, fromY, delay) {
   ], { duration: 420, delay, fill: 'backwards' });
 }
 function syncGroupTools() {
-  const g = mode === 'arch' && selectedGroup ? document.querySelector(`.grp-svg[data-path="${CSS.escape(selectedGroup)}"]`) : null;
+  // 选中的是「孤岛包」时框是 .island-svg（它不占层，不走模块框那条路），改名和进入视图两个气泡照样从它右边冒出来
+  const sel = mode === 'arch' && selectedGroup ? CSS.escape(selectedGroup) : '';
+  const g = sel ? document.querySelector(`.grp-svg[data-path="${sel}"], .island-svg[data-path="${sel}"]`) : null;
   if (!g) { closeGroupTools(); return; }
   // 选中的框换了（或者刚重画过）才重建，平移缩放只挪位置，不重放弹出动画
   if (!grpTools || grpTools._for !== g) {
@@ -86,7 +88,10 @@ function closeGroupTools() {
 }
 // 改名：改名那个气泡从中劈开，左半圆留在原地，向右展开成胶囊（中间输入框、右边确认和取消）
 function startRename(grp) {
-  const was = grp.manual ? grp.display : (grp.label || '');
+  // 改的是框的第一行显示的那个：自定义分组起了看得出来的别名（别名和名字不一样）就是别名，没起别名（或者别名和名字一样）
+  // 就是名字——名字是身份，改它走改名，清空名字不算改。和右栏头部是同一个规矩（见 72-anno.js 的失焦保存）
+  const named = grp.manual && !(grp.label && grp.label !== grp.display);
+  const was = named ? grp.display : (grp.label || '');
   const g = grpTools._for;
   const edit = grpTools.querySelector('.tool-bubble');
   const pill = document.createElement('div');
@@ -96,14 +101,15 @@ function startRename(grp) {
   cap.innerHTML = ICON_EDIT;
   const inp = document.createElement('input');
   inp.value = was;
-  inp.placeholder = grp.display || grp.path;
-  inp.title = grp.manual ? '回车保存，Esc 取消' : '回车保存，Esc 取消；清空恢复默认名';
+  // 没起别名时输入框里空着，灰字是它默认显示的名字：和图上的框、右栏头部同一个写法（见 displayName）
+  inp.placeholder = displayName(grp);
+  inp.title = named ? '回车保存，Esc 取消' : '回车保存，Esc 取消；清空恢复默认名';
   let done = false;
   const finish = save => {
     if (done) return;
     done = true;
     const v = inp.value.trim();
-    const changed = save && v !== was && !(grp.manual && !v);
+    const changed = save && v !== was && !(named && !v);
     // 确认和取消都是把胶囊收回到那个圆气泡：收到 48 像素时正好和改名气泡一个样子，这时把它换回来。
     // 不重建气泡，也就不会再弹一遍
     const collapse = () => {
@@ -113,8 +119,8 @@ function startRename(grp) {
           pill.remove();
           grpRename = null;
           if (changed) {
-            // 自定义分组的名字是身份，改它走改名；图重画后气泡重建，但不要再弹一遍
-            if (grp.manual) { quietTools = true; renameSplit(grp, v); return; }
+            // 改的是自定义分组的名字：名字是身份，走改名；图重画后气泡重建，但不要再弹一遍
+            if (named) { quietTools = true; renameSplit(grp, v); return; }
             grp.label = v;
             saveAnno('group', grp.path, v, 'label');
             quietTools = true;                      // 图重画时气泡跟着重建，但不要再弹

@@ -24,6 +24,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -52,24 +53,25 @@ type serviceInfo struct {
 	Addr    string `json:"addr"`
 }
 
-// serviceOptions 是 serve 和 start 共用的四个参数。
+// serviceOptions 是 serve、start、stop、status 用的参数：地址、仓库、对比的两端，和入口固不固定在第 0 层。
 type serviceOptions struct {
 	addr   string
 	repo   string
 	base   string
 	target string
+	pin    bool // -pin-entries：旧排法，入口固定在第 0 层
 }
 
-func (o *serviceOptions) addFlags(fs *flag.FlagSet, withRepo bool) {
-	if withRepo {
-		fs.StringVar(&o.repo, "repo", "", "直接打开这个仓库；不给就进选仓库的首页")
-	} else {
-		fs.StringVar(&o.addr, "addr", "127.0.0.1:8899", "服务地址")
-		return
+// optionsFrom 从解析好的参数里读出这几项。stop 和 status 只带 -addr，另外几项没有就是零值。
+func optionsFrom(fs *flag.FlagSet) serviceOptions {
+	o := serviceOptions{addr: flagStr(fs, "addr")}
+	if fs.Lookup("repo") != nil {
+		o.repo, o.base, o.target = flagStr(fs, "repo"), flagStr(fs, "base"), flagStr(fs, "target")
 	}
-	fs.StringVar(&o.addr, "addr", "127.0.0.1:8899", "监听地址")
-	fs.StringVar(&o.base, "base", "", "默认基线 ref，默认 HEAD")
-	fs.StringVar(&o.target, "target", "", "默认目标 ref，默认工作区")
+	if fs.Lookup("pin-entries") != nil {
+		o.pin = flagBool(fs, "pin-entries")
+	}
+	return o
 }
 
 // pageURL 是给人打开的地址：仓库和对比的两端都写在地址里，任何一个状态都能当书签。
@@ -128,14 +130,10 @@ var (
 )
 
 func runStart(args []string) {
-	fs := flag.NewFlagSet("start", flag.ExitOnError)
-	var o serviceOptions
-	o.addFlags(fs, true)
-	restart := fs.Bool("restart", false, "端口上已经有别的版本的服务时，换成当前版本")
-	open := fs.Bool("open", true, "起来以后在浏览器里打开页面")
-	if err := fs.Parse(args); err != nil {
-		fatalf("%v", err)
-	}
+	fs := newFlagSet(startCommand)
+	mustParse(startCommand, fs, args)
+	o := optionsFrom(fs)
+	restart, open := flagBool(fs, "restart"), flagBool(fs, "open")
 	if o.repo != "" {
 		abs, err := filepath.Abs(o.repo)
 		if err != nil {
@@ -147,7 +145,7 @@ func runStart(args []string) {
 	// -restart 是「先停旧的、再起新的」，中间每打一行都可能撞上已经关掉的输出管道（比如这条命令被接到了 head 上）：
 	// 进程被 SIGPIPE 结束，旧服务停了、新的没起来。攒到最后写，最坏也只是这些提示没送到
 	var out bytes.Buffer
-	err := startService(&out, o, *restart, *open, currentBuild())
+	err := startService(&out, o, restart, open, currentBuild())
 	// 写标准输出时管道已经关了，不让进程被 SIGPIPE 结束：服务这时候已经起好，不该以失败收场
 	signal.Ignore(syscall.SIGPIPE)
 	os.Stdout.Write(out.Bytes())
@@ -161,29 +159,42 @@ func runStart(args []string) {
 
 // startService 是 start 的全部决策，不直接碰进程。
 //
-// 四种情况：端口上是当前版本，不重复起，只把页面打开；是旧版本，说清两个版本，
-// 要 -restart 才替换；没有服务，起一个；被别的程序占着，报错走人，不动任何进程。
+// 带 -restart：端口上是自己的服务就先停掉，再换成当前这个版本，同一个版本也重启。
+// 不带：是当前版本就不重复起，只把页面打开；是别的版本就说清两个版本、给出完整命令，不动它。
+// 端口上没有服务就直接起；被别的程序占着、或是升级前报不出身份的旧版本，都报错走人，不动任何进程。
 func startService(w io.Writer, o serviceOptions, restart, open bool, cur selfBuild) error {
 	info, err := probe(o.addr)
+	before := 0 // 重启时记下被换掉的那个进程号，起好以后一起报给用户
 	switch {
-	case err == nil:
-		if info.Version == cur.label() {
-			fmt.Fprintf(w, "已在运行   %s（进程 %d）\n地址     %s\n", info.Version, info.PID, pageURL(o))
-			return openOrTell(w, o, open)
-		}
-		fmt.Fprintf(w, "运行中的版本   %s\n当前的版本     %s\n", info.Version, cur.label())
-		if !restart {
-			fmt.Fprintln(w, "版本不一致，没有动它。要换成当前的版本：fathomctl start -restart")
-			return errReported
-		}
+	case err == nil && restart:
+		// 一定重启：只要端口上是自己的服务，不管版本一不一样，都先停再起
+		fmt.Fprintf(w, "重启     %s 上已经在跑：进程 %d，版本 %s。先停掉它，再换成当前这个版本\n", o.addr, info.PID, info.Version)
+		before = info.PID
 		if err := stopService(w, o.addr); err != nil {
 			return err
 		}
+	case err == nil && info.Version == cur.label():
+		fmt.Fprintf(w, "已在运行   %s（进程 %d）\n地址     %s\n", info.Version, info.PID, pageURL(o))
+		fmt.Fprintf(w, "重启     同一个版本也要重新启动才用：%s\n", startCommandLine(o, true, open))
+		return openOrTell(w, o, open)
+	case err == nil:
+		fmt.Fprintf(w, "运行中的版本   %s（进程 %d）\n当前的版本     %s\n", info.Version, info.PID, cur.label())
+		fmt.Fprintln(w, "版本不一致，没有动它。")
+		if sourceBuild(info.Version) {
+			fmt.Fprintln(w, "运行中的是源码构建的版本，可能是用户自己在跑的开发版，换掉之前先向用户确认。")
+		}
+		fmt.Fprintf(w, "要换成当前的版本：%s\n", startCommandLine(o, true, open))
+		return errReported
 	case errors.Is(err, errNotService):
-		fmt.Fprintf(w, "%v：%s。\n换一个端口（-addr 127.0.0.1:9000），或者告诉用户是哪个程序占着；这里不会结束任何进程。\n", err, o.addr)
+		alt := o
+		alt.addr = "127.0.0.1:9000"
+		if o.addr == alt.addr {
+			alt.addr = "127.0.0.1:9001"
+		}
+		fmt.Fprintf(w, "%v：%s。这里不会结束任何进程，是哪个程序占的要用户自己确认。\n换一个端口：%s\n", err, o.addr, startCommandLine(alt, restart, open))
 		return errReported
 	case errors.Is(err, errOlderService):
-		fmt.Fprintf(w, "%v（%s）。\n它报不出自己的进程号，这里不会去结束它。请先手动停掉它：在启动它的终端里按 Ctrl-C，或者结束那个 fathomctl 进程；然后再运行 fathomctl start。\n", err, o.addr)
+		fmt.Fprintf(w, "%v（%s）。\n它报不出自己的进程号，这里不会去结束它。请先手动停掉它：在启动它的终端里按 Ctrl-C，或者结束那个 fathomctl 进程；停掉以后再运行：%s\n", err, o.addr, startCommandLine(o, restart, open))
 		return errReported
 	}
 	started, logPath, err := spawn(o)
@@ -194,7 +205,11 @@ func startService(w io.Writer, o serviceOptions, restart, open bool, cur selfBui
 		}
 		return errReported
 	}
-	fmt.Fprintf(w, "已启动   %s\n进程     %d\n地址     %s\n日志     %s\n", started.Version, started.PID, pageURL(o), logPath)
+	replaced := ""
+	if before > 0 {
+		replaced = fmt.Sprintf("（重启前是进程 %d）", before)
+	}
+	fmt.Fprintf(w, "已启动   %s\n进程     %d%s\n地址     %s\n日志     %s\n", started.Version, started.PID, replaced, pageURL(o), logPath)
 	if started.Version != cur.label() {
 		fmt.Fprintln(w, "注意     起来的不是当前的版本，多半是另一个 fathomctl 抢先占了这个地址")
 	}
@@ -202,6 +217,42 @@ func startService(w io.Writer, o serviceOptions, restart, open bool, cur selfBui
 		return nil
 	}
 	return openOrTell(w, o, open)
+}
+
+// startCommandLine 把这次 start 的参数原样带上，拼出一条可以直接复制的命令。
+// 提示里的命令必须带着原来的参数：地址不是默认的 8899 时，只说 fathomctl start -restart 会换错服务。
+func startCommandLine(o serviceOptions, restart, open bool) string {
+	parts := []string{prog, "start"}
+	if restart {
+		parts = append(parts, "-restart")
+	}
+	if o.repo != "" {
+		parts = append(parts, "-repo", shellWord(o.repo))
+	}
+	if o.addr != "" && o.addr != defaultAddr {
+		parts = append(parts, "-addr", shellWord(o.addr))
+	}
+	if o.base != "" {
+		parts = append(parts, "-base", shellWord(o.base))
+	}
+	if o.target != "" {
+		parts = append(parts, "-target", shellWord(o.target))
+	}
+	if o.pin {
+		parts = append(parts, "-pin-entries")
+	}
+	if !open {
+		parts = append(parts, "-open=false")
+	}
+	return strings.Join(parts, " ")
+}
+
+// shellWord 给带空格的路径加上引号，保证命令复制过去还能用。
+func shellWord(s string) string {
+	if strings.ContainsAny(s, " \t") {
+		return strconv.Quote(s)
+	}
+	return s
 }
 
 func openOrTell(w io.Writer, o serviceOptions, open bool) error {
@@ -252,35 +303,32 @@ func hasFathomTitle(client http.Client, addr string) bool {
 }
 
 func runStop(args []string) {
-	fs := flag.NewFlagSet("stop", flag.ExitOnError)
-	var o serviceOptions
-	o.addFlags(fs, false)
-	if err := fs.Parse(args); err != nil {
-		fatalf("%v", err)
-	}
-	if err := stopService(os.Stdout, o.addr); err != nil {
+	fs := newFlagSet(stopCommand)
+	mustParse(stopCommand, fs, args)
+	if err := stopService(os.Stdout, flagStr(fs, "addr")); err != nil {
 		fatalf("%v", err)
 	}
 }
 
 // runStatus 报告服务在不在跑、是哪个版本。它只是一份报告，不管结果如何都以成功退出。
 func runStatus(args []string) {
-	fs := flag.NewFlagSet("status", flag.ExitOnError)
-	var o serviceOptions
-	o.addFlags(fs, false)
-	if err := fs.Parse(args); err != nil {
-		fatalf("%v", err)
-	}
+	fs := newFlagSet(statusCommand)
+	mustParse(statusCommand, fs, args)
+	o := optionsFrom(fs)
 	info, err := probe(o.addr)
 	switch {
 	case err == nil:
 		fmt.Printf("运行中   %s\n进程     %d\n地址     http://%s/\n", info.Version, info.PID, o.addr)
 		if cur := currentBuild().label(); info.Version != cur {
-			fmt.Printf("不一致   当前安装的是 %s；运行 fathomctl start -restart 可以换成它\n", cur)
+			fmt.Printf("不一致   当前安装的是 %s\n", cur)
+			if sourceBuild(info.Version) {
+				fmt.Println("注意     运行中的是源码构建的版本，可能是用户自己在跑的开发版，换掉之前先向用户确认")
+			}
+			fmt.Printf("下一步   %s\n", startCommandLine(o, true, true))
 		}
 	case errors.Is(err, errNoService):
 		fmt.Println("没有在运行")
-		fmt.Printf("启动     fathomctl start（地址 %s）\n", o.addr)
+		fmt.Printf("启动     %s\n", startCommandLine(o, false, true))
 	default:
 		fmt.Printf("%v：%s\n", err, o.addr)
 	}
@@ -314,17 +362,7 @@ func startProcess(o serviceOptions) (*serviceInfo, string, error) {
 	if err != nil {
 		return nil, logPath, fmt.Errorf("找不到自己所在的程序文件: %w", err)
 	}
-	argv := []string{"serve", "-addr", o.addr}
-	if o.repo != "" {
-		argv = append(argv, "-repo", o.repo)
-	}
-	if o.base != "" {
-		argv = append(argv, "-base", o.base)
-	}
-	if o.target != "" {
-		argv = append(argv, "-target", o.target)
-	}
-	cmd := exec.Command(self, argv...)
+	cmd := exec.Command(self, serveArgs(o)...)
 	cmd.Stdout, cmd.Stderr = logFile, logFile
 	if err := detach(cmd); err != nil {
 		return nil, logPath, err
@@ -342,6 +380,25 @@ func startProcess(o serviceOptions) (*serviceInfo, string, error) {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
+}
+
+// serveArgs 拼出后台服务的启动参数：start 的每一项都要原样交给 serve，
+// 漏了哪一项，后台服务就悄悄用默认值，和用户敲的命令对不上。
+func serveArgs(o serviceOptions) []string {
+	argv := []string{"serve", "-addr", o.addr}
+	if o.repo != "" {
+		argv = append(argv, "-repo", o.repo)
+	}
+	if o.base != "" {
+		argv = append(argv, "-base", o.base)
+	}
+	if o.target != "" {
+		argv = append(argv, "-target", o.target)
+	}
+	if o.pin {
+		argv = append(argv, "-pin-entries")
+	}
+	return argv
 }
 
 // logTail 取日志的最后几行，启动失败时给用户看原因。

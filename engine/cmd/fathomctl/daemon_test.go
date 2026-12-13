@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,6 +21,7 @@ type fakeService struct {
 	spawned []serviceOptions
 	killed  []int
 	opened  []string
+	events  []string // 按先后记下做过什么，用来断言「先停后起」
 }
 
 func (f *fakeService) install(t *testing.T) {
@@ -39,6 +41,7 @@ func (f *fakeService) install(t *testing.T) {
 	}
 	spawn = func(o serviceOptions) (*serviceInfo, string, error) {
 		f.spawned = append(f.spawned, o)
+		f.events = append(f.events, "起")
 		if f.spawnErr != nil {
 			return nil, "/cache/serve-8899.log", f.spawnErr
 		}
@@ -47,6 +50,7 @@ func (f *fakeService) install(t *testing.T) {
 	}
 	terminate = func(pid int) error {
 		f.killed = append(f.killed, pid)
+		f.events = append(f.events, "停")
 		if f.running != nil && f.running.PID == pid {
 			f.running = nil
 		}
@@ -287,5 +291,124 @@ func TestPageURL(t *testing.T) {
 		if got != want {
 			t.Errorf("得到 %s，想要 %s", got, want)
 		}
+	}
+}
+
+// -restart 是「一定重启」：端口上跑的就算是同一个构建，也要先停再起，
+// 并且把换之前的进程号和换之后的进程号都报出来。
+func TestStartRestartRestartsTheSameBuild(t *testing.T) {
+	f := &fakeService{running: &serviceInfo{App: "fathom", Version: "v-new", PID: 1111}}
+	f.install(t)
+	var w bytes.Buffer
+	if err := startService(&w, addr, true, false, installed); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(f.events, " "); got != "停 起" {
+		t.Errorf("应该先停掉旧的再起新的，实际 %q", got)
+	}
+	if len(f.killed) != 1 || f.killed[0] != 1111 {
+		t.Errorf("应该只结束正在跑的进程 1111，实际 %v", f.killed)
+	}
+	for _, want := range []string{"进程 1111", "已停止", "已启动", "4242（重启前是进程 1111）"} {
+		if !strings.Contains(w.String(), want) {
+			t.Errorf("输出缺少 %q:\n%s", want, w.String())
+		}
+	}
+	if f.running == nil || f.running.PID != 4242 {
+		t.Errorf("重启完端口上应该是新起的那个进程，实际 %+v", f.running)
+	}
+}
+
+// 版本不一致又没带 -restart：不动它，给出的命令要带着这次的参数。
+// 地址不是默认的 8899 时，只写 fathomctl start -restart 会换错服务。
+func TestStartMismatchKeepsTheParameters(t *testing.T) {
+	f := &fakeService{running: &older}
+	f.install(t)
+	var w bytes.Buffer
+	o := serviceOptions{repo: "/r", base: "main", target: "feat/x"}
+	err := startService(&w, o, false, false, installed)
+	if !errors.Is(err, errReported) {
+		t.Fatalf("版本不一致又没让替换，应该以失败退出，实际 %v", err)
+	}
+	if len(f.events) != 0 {
+		t.Errorf("没让替换时什么都不该做，实际 %v", f.events)
+	}
+	if want := "fathomctl start -restart -repo /r -base main -target feat/x -open=false"; !strings.Contains(w.String(), want) {
+		t.Errorf("应该给出带着原来参数的完整命令 %q:\n%s", want, w.String())
+	}
+
+	o.addr = "127.0.0.1:9000"
+	w.Reset()
+	if err := startService(&w, o, false, true, installed); !errors.Is(err, errReported) {
+		t.Fatalf("实际 %v", err)
+	}
+	if want := "fathomctl start -restart -repo /r -addr 127.0.0.1:9000 -base main -target feat/x"; !strings.Contains(w.String(), want) {
+		t.Errorf("地址不是默认的时候，命令里要带着 -addr，缺少 %q:\n%s", want, w.String())
+	}
+}
+
+// 端口上跑的是源码构建的版本时，它可能是用户自己在跑的开发版：
+// 提示里要说清楚，换之前先向用户确认。
+func TestStartAsksBeforeReplacingASourceBuild(t *testing.T) {
+	dev := serviceInfo{App: "fathom", Version: "源码构建（提交 0123456789ab；构建于 12-07 22:00:00）", PID: 1111}
+	f := &fakeService{running: &dev}
+	f.install(t)
+	var w bytes.Buffer
+	if err := startService(&w, addr, false, true, installed); !errors.Is(err, errReported) {
+		t.Fatalf("实际 %v", err)
+	}
+	if len(f.events) != 0 {
+		t.Errorf("什么都不该做，实际 %v", f.events)
+	}
+	for _, want := range []string{dev.Version, "v-new", "用户自己在跑的开发版", "先向用户确认", "fathomctl start -restart"} {
+		if !strings.Contains(w.String(), want) {
+			t.Errorf("输出缺少 %q:\n%s", want, w.String())
+		}
+	}
+}
+
+// 提示里的命令要能直接复制：默认的地址不用写，带了哪些参数就原样带上，带空格的路径加引号。
+func TestStartCommandLine(t *testing.T) {
+	cases := []struct {
+		o       serviceOptions
+		restart bool
+		open    bool
+		want    string
+	}{
+		{serviceOptions{repo: "/r"}, false, true, "fathomctl start -repo /r"},
+		{serviceOptions{repo: "/r"}, true, true, "fathomctl start -restart -repo /r"},
+		{serviceOptions{repo: "/r"}, true, false, "fathomctl start -restart -repo /r -open=false"},
+		{serviceOptions{addr: "127.0.0.1:9000"}, false, true, "fathomctl start -addr 127.0.0.1:9000"},
+		{serviceOptions{addr: defaultAddr}, false, true, "fathomctl start"},
+		{serviceOptions{repo: "/r", pin: true}, false, true, "fathomctl start -repo /r -pin-entries"},
+		{serviceOptions{repo: "/a b/repo", base: "main", target: "feat/x"}, false, true, "fathomctl start -repo \"/a b/repo\" -base main -target feat/x"},
+	}
+	for _, c := range cases {
+		if got := startCommandLine(c.o, c.restart, c.open); got != c.want {
+			t.Errorf("%+v 得到 %q，想要 %q", c.o, got, c.want)
+		}
+	}
+}
+
+// start 的每一项都要原样交给后台的 serve。-pin-entries 尤其要带上：
+// 漏了的话后台服务悄悄按默认排，和 fathomctl arch -pin-entries 的结果对不上。
+func TestServeArgsCarryEveryOption(t *testing.T) {
+	cases := []struct {
+		o    serviceOptions
+		want []string
+	}{
+		{serviceOptions{addr: defaultAddr}, []string{"serve", "-addr", defaultAddr}},
+		{serviceOptions{addr: "127.0.0.1:9000", repo: "/r", base: "main", target: "feat/x"}, []string{"serve", "-addr", "127.0.0.1:9000", "-repo", "/r", "-base", "main", "-target", "feat/x"}},
+		{serviceOptions{addr: defaultAddr, repo: "/r", pin: true}, []string{"serve", "-addr", defaultAddr, "-repo", "/r", "-pin-entries"}},
+	}
+	for _, c := range cases {
+		if got := strings.Join(serveArgs(c.o), " "); got != strings.Join(c.want, " ") {
+			t.Errorf("%+v 得到 %q，想要 %q", c.o, got, strings.Join(c.want, " "))
+		}
+	}
+	// 交出去的参数要能被 serve 自己的参数表解析通过
+	fs := newFlagSet(serveCommand)
+	if ok, code := parseFlags(io.Discard, io.Discard, serveCommand, fs, serveArgs(serviceOptions{addr: defaultAddr, repo: "/r", pin: true})[1:]); !ok || code != 0 {
+		t.Errorf("serve 解析不了 start 交给它的参数: ok=%v code=%d", ok, code)
 	}
 }

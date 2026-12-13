@@ -47,6 +47,9 @@ type Server struct {
 	Langs []string
 	// BandCount 是架构视图分几条带
 	BandCount int
+	// PinEntries 对应启动参数 -pin-entries：用旧排法，入口固定在第 0 层（见 arch.Options）。
+	// 默认关着，入口照普通规则排；只影响架构图怎么算，不影响索引。页面和 /api/arch 的 pin 参数按请求覆盖它。
+	PinEntries bool
 
 	// Pick 按仓库挑插件：一个服务能开任意仓库，语言可能各不相同。
 	// Pick 按仓库挑插件，配置里写了语言就听配置。
@@ -144,6 +147,7 @@ func (s *Server) loaderFor(repo string) (*snapshot.Loader, error) {
 
 // page 渲染页面。数据内联，只有文件内容走 API。
 // 每次请求都重新加载：工作区的图按指纹缓存，文件没变就是读库，变了才重新索引。
+// 页面里内嵌的架构图按地址里的 pin 参数算（见 pinOf），所以在同一个服务上改一下地址就能切换两种排法。
 func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/" {
 		http.NotFound(w, r)
@@ -171,21 +175,21 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 	if !q.Has("target") {
 		target = s.DefaultTarget
 	}
-	// 分层规则是拿来对照的试验开关：留空是默认的从基础往上数，entry 是从入口往下数
-	layers := q.Get("layers")
-	if layers != "" && layers != string(arch.LayerFromEntry) {
-		http.Error(w, "layers 只能是 entry（从入口往下数，试验）", http.StatusBadRequest)
+	// 入口固不固定在第 0 层：地址里带了 pin 就听地址的，没带用启动参数，和 /api/arch 同一个规矩
+	pin, err := s.pinOf(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-
 	unlock := s.lock(abs)
 	defer unlock()
-	ld, err := s.load(abs, base, target, layers)
+	ld, err := s.load(abs, base, target)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 	opt := ld.opt
+	opt.PinEntries = pin
 	opt.Refs = baseEntries(abs, target)
 	opt.Targets = targetEntries(abs)
 	opt.Repos = repoEntries(abs)
@@ -213,61 +217,44 @@ type loaded struct {
 	isRepo bool          // 这个目录是不是 git 仓库
 }
 
-// load 按对比的两端把图准备好。layers 是分层规则（地址里的 layers 参数），调用方已经校验过取值。
+// load 按对比的两端把图准备好。
 // 哪个版本建不起来都不算失败，原因写在 Options 里，页面照常显示，只是少一层对比。
 //
 // 页面和 /api/arch 共用。调用方负责给仓库加锁（同一个仓库同时只索引一次）。
-func (s *Server) load(abs, base, target, layers string) (*loaded, error) {
+func (s *Server) load(abs, base, target string) (*loaded, error) {
 	loader, err := s.loaderFor(abs)
 	if err != nil {
 		return nil, err
 	}
-	ld := &loaded{opt: view.Options{Params: view.Params{Repo: abs, Base: base, Target: target, LayerMode: layers}}}
-	ld.opt.LayerMode = arch.LayerMode(layers)
-	opt := &ld.opt
-
-	// 地图永远先拿工作区的图垫底：哪个版本建不起来，页面照样能看，只是没有对比
-	wt, err := loader.Worktree(abs, false)
+	// 两端怎么解析、基线取分叉点、哪个版本建不起来，都由 snapshot 统一决定：
+	// 页面和 fathomctl diff 必须对同一个 base/target 算出同一个结果。
+	cmp, err := loader.Compare(abs, base, target)
 	if err != nil {
 		return nil, err
 	}
-	ld.graph = wt.Graph
-	ld.isRepo = wt.Info.IsRepo
-
-	if target != "" && ld.isRepo {
-		// 预判 PR：目标版本在临时 worktree 里索引，不碰工作区
-		tg, _, err := loader.AtRef(abs, target)
-		if err != nil {
-			opt.CompareError = "目标建不起来：" + versionWhy(err)
-			fmt.Fprintf(os.Stderr, "目标版本建不起来: %v\n", err)
-		} else {
-			ld.graph = tg
-			opt.TargetRef = target
-		}
+	ld := &loaded{
+		graph:  cmp.Graph,
+		diff:   cmp.Diff,
+		isRepo: cmp.IsRepo,
+		opt: view.Options{
+			Params:        view.Params{Repo: abs, Base: base, Target: target},
+			BaseRef:       cmp.BaseRef,
+			TargetRef:     cmp.TargetRef,
+			BaselineError: cmp.BaselineError,
+			CompareError:  cmp.CompareError,
+		},
 	}
-	if ld.isRepo && (target == "" || opt.TargetRef != "") {
-		fork, label, err := snapshot.Fork(abs, base, target)
-		if err != nil {
-			opt.BaselineError = "基线建不起来：" + versionWhy(err)
-		} else if baseGraph, _, err := loader.AtRef(abs, fork); err != nil {
-			// 基线建不起来不该挡住页面：仓库还没提交过、或者那个版本缺 go.mod 都会走到这里。
-			// 地图和符号都还在，只是没有对比，原因写在摘要里。
-			opt.BaselineError = "基线建不起来：" + versionWhy(err)
-			fmt.Fprintf(os.Stderr, "基线建不起来: %v\n", err)
-		} else {
-			targetLabel := "工作区"
-			if target != "" {
-				targetLabel = target
-			}
-			ld.diff = diff.Compare(baseGraph, ld.graph, label, targetLabel)
-			opt.BaseRef = fork
-		}
+	if cmp.TargetErr != nil {
+		fmt.Fprintf(os.Stderr, "目标版本建不起来: %v\n", cmp.TargetErr)
+	}
+	if cmp.BaselineErr != nil {
+		fmt.Fprintf(os.Stderr, "基线建不起来: %v\n", cmp.BaselineErr)
 	}
 
 	// 文件级变化拿不到不该挡住页面：只是少一层信息，符号级和地图都还在
-	if opt.BaseRef != "" {
-		if changes, err := git.Changes(abs, opt.BaseRef, opt.TargetRef); err == nil {
-			opt.Changes = changes
+	if ld.opt.BaseRef != "" {
+		if changes, err := git.Changes(abs, ld.opt.BaseRef, ld.opt.TargetRef); err == nil {
+			ld.opt.Changes = changes
 		} else {
 			fmt.Fprintf(os.Stderr, "列变更文件失败: %v\n", err)
 		}
@@ -275,26 +262,10 @@ func (s *Server) load(abs, base, target, layers string) (*loaded, error) {
 	return ld, nil
 }
 
-// versionWhy 把某个版本索引失败的原因写成人话。最常见的一种：仓库还没提交过代码，
-// 那个版本里连 go.mod 都没有。其他情况给错误的第一行。
-func versionWhy(err error) string {
-	msg := err.Error()
-	if strings.Contains(msg, "go.mod") {
-		return "那个版本里没有 go.mod，是不是还没提交过代码？"
-	}
-	// 手输的分支、tag、提交名不存在时，git 的原话是 Not a valid object name
-	if strings.Contains(msg, "Not a valid object name") || strings.Contains(msg, "merge-base") {
-		return "找不到这个版本，分支、tag 或提交名是不是写错了？"
-	}
-	if i := strings.IndexByte(msg, '\n'); i >= 0 {
-		msg = msg[:i]
-	}
-	return msg
-}
-
 // 基线下拉的候选，用大白话写，git 术语放括号里。
 //
 //	""            最近一次提交（HEAD）。目标不是工作区时它只是「当前提交」，按分叉点比
+//	index         暂存区，已经 git add、还没提交的改动
 //	其他分支       「main 分支」，从它和当前分支的分叉点算
 //	HEAD~1..5      上一次提交、上两次提交……
 //
@@ -305,7 +276,8 @@ func baseEntries(repo string, target string) []view.RefEntry {
 		return []view.RefEntry{{Label: "不是 git 仓库，没有对比"}}
 	}
 	var out []view.RefEntry
-	if target == "" {
+	// 目标是暂存区时基线不写就是最近一次提交本身，不是「当前分支的分叉点」：暂存区是从 HEAD 出发的
+	if target == "" || git.IsStaging(repo, target) {
 		out = append(out, view.RefEntry{Label: "最近一次提交 · " + shortHash(head)})
 	} else {
 		name := "当前分支"
@@ -314,9 +286,12 @@ func baseEntries(repo string, target string) []view.RefEntry {
 		}
 		out = append(out, view.RefEntry{Ref: "HEAD", Label: name + " · 从分叉点算"})
 	}
+	// 能走到这里就是 git 仓库，暂存区才存在
+	out = append(out, view.RefEntry{Ref: git.IndexRef, Label: stagedLabel})
 	branches, _ := git.Branches(repo)
 	for _, b := range branches {
-		if b.Current || len(out) >= 9 {
+		// 上限多留一格：暂存区那一项是自己加的，不该挤掉一个分支
+		if b.Current || len(out) >= 10 {
 			continue
 		}
 		out = append(out, view.RefEntry{Ref: b.Name, Label: b.Name + " 分支 · 从分叉点算"})
@@ -327,16 +302,21 @@ func baseEntries(repo string, target string) []view.RefEntry {
 	return out
 }
 
-// 目标下拉的候选：工作区、当前提交、其他分支。
+// 目标下拉的候选：工作区、暂存区、当前提交、其他分支。不是 git 仓库时没有候选，暂存区也就不列。
 func targetEntries(repo string) []view.RefEntry {
 	head, err := git.Resolve(repo, "HEAD")
 	if err != nil {
 		return nil
 	}
-	out := []view.RefEntry{{Label: "工作区 · 含未提交的改动"}, {Ref: "HEAD", Label: "当前提交 · " + shortHash(head)}}
+	out := []view.RefEntry{
+		{Label: "工作区 · 含未提交的改动"},
+		{Ref: git.IndexRef, Label: stagedLabel},
+		{Ref: "HEAD", Label: "当前提交 · " + shortHash(head)},
+	}
 	branches, _ := git.Branches(repo)
 	for _, b := range branches {
-		if b.Current || len(out) >= 9 {
+		// 上限多留一格：暂存区那一项是自己加的，不该挤掉一个分支
+		if b.Current || len(out) >= 10 {
 			continue
 		}
 		out = append(out, view.RefEntry{Ref: b.Name, Label: b.Name + " · 分支"})
@@ -369,14 +349,27 @@ func commits(repo string, n int) []commitLabel {
 	return out
 }
 
+// 暂存区在下拉里的写法，基线和目标两处共用。
+const stagedLabel = "暂存区 · 已 git add 的改动"
+
+// 暂存区在「比较：谁 → 谁」这句话里的写法。
+const stagedLong = "暂存区（已经 git add、还没提交的内容）"
+
 // compareText 把「谁跟谁比」写成人话。读的人不一定知道 HEAD 和分叉点是什么，
 // 所以正文只说「最近一次提交」「main 的分叉点」，术语放括号里，解释放悬停提示里。
+//
+// 三种「未提交」的对比靠暂存区（git.IndexRef）分开说：
+//
+//	最近一次提交 → 暂存区   已经 git add、将要提交的改动
+//	暂存区 → 工作区         还没 git add 的改动，含新文件
+//	最近一次提交 → 工作区   全部未提交的改动
 func compareText(repo, base, target, fork string, isRepo bool) view.Compare {
 	if !isRepo || fork == "" {
 		return view.Compare{}
 	}
 	head, _ := git.Resolve(repo, "HEAD")
 	branch := currentBranch(repo)
+	baseStaged, targetStaged := git.IsStaging(repo, base), git.IsStaging(repo, target)
 
 	// 基线怎么叫：没写就是最近一次提交；写了 HEAD~n 是上 n 次提交；其他原样
 	// 先记住原始写法：是不是手选的 commit，要在缩短之前判断
@@ -388,23 +381,30 @@ func compareText(repo, base, target, fork string, isRepo bool) view.Compare {
 		targetName = "工作区"
 	} else if target == "HEAD" {
 		targetName = "当前提交"
+	} else if targetStaged {
+		targetName = stagedLong
 	}
 	baseName := "最近一次提交（" + shortHash(head) + "）"
 	tip := "HEAD 是你现在所在的那个提交，也就是最近一次 commit。"
-	if (base == "" || base == "HEAD") && target != "" {
+	switch {
+	case baseStaged:
+		// 暂存区是从最近一次提交出发的，没有「分叉点」这一说
+		baseName = stagedLong
+		tip = "暂存区是已经 git add、还没 commit 的内容。"
+	case (base == "" || base == "HEAD") && target != "" && !targetStaged:
 		cur := currentBranch(repo)
 		if cur == "" {
 			cur = "HEAD"
 		}
 		baseName = cur + " 的分叉点（" + shortHash(fork) + "）"
 		tip = "分叉点是 " + cur + " 和 " + target + " 最近一次共同的提交。从那里到 " + target + " 的改动，才是 " + target + " 自己做的。"
-	} else if strings.HasPrefix(base, "HEAD~") {
+	case strings.HasPrefix(base, "HEAD~"):
 		baseName = "上 " + strings.TrimPrefix(base, "HEAD~") + " 次提交（" + shortHash(fork) + "）"
-	} else if baseIsHash {
+	case baseIsHash:
 		// 两边都是在首页手选的提交：说清楚分叉点在哪两个提交之间
 		baseName = "分叉点 " + shortHash(fork) + "（" + base + " 和 " + targetName + " 之间）"
 		tip = "分叉点是 " + base + " 和 " + targetName + " 最近一次共同的提交。从那里到 " + targetName + " 的改动，才是 " + targetName + " 这一侧自己做的。"
-	} else if base != "" && base != "HEAD" {
+	case base != "" && base != "HEAD":
 		baseName = base + " 的分叉点（" + shortHash(fork) + "）"
 		// 另一头：目标是分支就是它，否则是当前分支
 		other := branch
@@ -414,9 +414,18 @@ func compareText(repo, base, target, fork string, isRepo bool) view.Compare {
 		tip = "分叉点是 " + base + " 和 " + other + " 最近一次共同的提交。从那里到现在的改动，才是 " + other + " 自己做的；拿 " + base + " 现在的最新提交当基线，会把 " + base + " 后来的改动算成你删掉的。"
 	}
 
+	if targetStaged && !baseStaged {
+		// 到暂存区为止：比的是将要提交的改动。基线是别的分支时上面算的是分叉点，这里只换解释
+		tip = "暂存区是已经 git add、还没 commit 的内容，也就是下一次提交会带上的改动。"
+	}
+
 	// 目标怎么叫：没写就是工作区；是分支就带上「当前在哪个分支」
 	if target == "" {
 		targetName = "工作区（当前在 " + branch + "）"
+		if baseStaged {
+			targetName = "工作区（还没 git add 的改动，含新文件）"
+			tip = "这次比较的是还没 git add 的改动，包括新建了但没 add 的文件。"
+		}
 	}
 	return view.Compare{
 		Text: "比较：" + baseName + " → " + targetName,
@@ -609,18 +618,19 @@ func splitEdit(repo, action, name, pkg, to string) error {
 // 页面改完自定义分组后调它换一张新图，不用整页刷新：缩放、平移、右栏正在看的东西都还在。
 // 只算图，不做对比、不列改动的文件：那两样是这个接口原先最慢的部分，而架构图用不上。
 // 目标版本由页面带着来（它已经解析过启动参数）；指定了就是目标版本的图，没指定就是工作区的图。
+// 入口固不固定在第 0 层看请求里的 pin 参数，规矩和页面一样，见 pinOf。
 func (s *Server) archJSON(w http.ResponseWriter, r *http.Request) {
+	pin, err := s.pinOf(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	abs, err := s.repoOf(r)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	q := r.URL.Query()
-	layers := q.Get("layers")
-	if layers != "" && layers != string(arch.LayerFromEntry) {
-		http.Error(w, "layers 只能是 entry（从入口往下数，试验）", http.StatusBadRequest)
-		return
-	}
 	unlock := s.lock(abs)
 	defer unlock()
 	loader, err := s.loaderFor(abs)
@@ -636,11 +646,38 @@ func (s *Server) archJSON(w http.ResponseWriter, r *http.Request) {
 	g := wt.Graph
 	if target := q.Get("target"); target != "" && wt.Info.IsRepo {
 		// 目标版本建不起来就还用工作区的图垫底，和页面一个规矩
-		if tg, _, err := loader.AtRef(abs, target); err == nil {
+		// 目标可以是分支、提交，也可以是暂存区（git.IndexRef），由 snapshot 统一分辨
+		if tg, err := loader.At(abs, target); err == nil {
 			g = tg
 		}
 	}
-	writeJSON(w, map[string]any{"arch": view.ArchitectureWith(abs, g, arch.LayerMode(layers))})
+	writeJSON(w, map[string]any{"arch": view.ArchitectureWith(abs, g, arch.Options{PinEntries: pin})})
+}
+
+// pinOf 读请求里的 pin 参数：1 是旧排法（入口固定在第 0 层），0 是不固定；不带就用启动参数 -pin-entries。
+// 页面和 /api/arch 共用这一条规矩，改一下地址就能在同一个服务上切换两种排法，不用重启，也不用重新索引。
+// 写了别的值直接报错，不猜用户的意思。
+//
+// unpin 是昨天那版的地址参数，只留一天兼容：unpin=0 等于 pin=1，unpin=1 等于没带。
+// 地址里同时有 pin 时听 pin 的；两个参数里写了不认识的值都报错。
+func (s *Server) pinOf(r *http.Request) (bool, error) {
+	q := r.URL.Query()
+	if u := q.Get("unpin"); u != "" && u != "1" && u != "0" {
+		return false, fmt.Errorf("unpin 参数只能是 1 或 0")
+	}
+	switch v := q.Get("pin"); v {
+	case "1":
+		return true, nil
+	case "0":
+		return false, nil
+	case "":
+	default:
+		return false, fmt.Errorf("pin 参数只能是 1 或 0")
+	}
+	if q.Get("unpin") == "0" {
+		return true, nil
+	}
+	return s.PinEntries, nil
 }
 
 // resolve 把相对路径解析成仓库内的绝对路径，顺手挡掉目录穿越。

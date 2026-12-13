@@ -15,6 +15,9 @@ gBoxes.addEventListener('click', ev => {
   // 「仓库文件」：和点模块一个规矩，选中它并看它的详情
   if (ev.target.closest('.loose-svg')) { selectLoose(); return; }
 
+  // 「孤岛包」：也是点模块的规矩，选中它，右栏列出它的包
+  if (ev.target.closest('.island-svg')) { selectIsland(); return; }
+
   const grpEl = ev.target.closest('.grp-svg');
   if (grpEl) {
     // 双击进模块视图。第二次单击紧跟着第一次时先不动，不然会把刚选中的模块又取消掉，画面闪一下
@@ -33,6 +36,8 @@ gBoxes.addEventListener('click', ev => {
 // 架构图上双击一个模块：进到它的模块视图，选中的是这个模块本身，不选具体的包
 gBoxes.addEventListener('dblclick', ev => {
   if (mode !== 'arch') return;
+  // 双击「孤岛包」：进到它的视图，中间一列是这些包
+  if (ev.target.closest('.island-svg')) { goModule(islandGroup()); return; }
   const grpEl = ev.target.closest('.grp-svg');
   if (grpEl) goModule(A.groups.find(g => g.path === grpEl.dataset.path));
 });
@@ -88,7 +93,7 @@ stage.addEventListener('wheel', ev => {
 let drag = null;
 stage.addEventListener('mousedown', ev => {
   // 层名也要排除：松手时重画会把文字元素换掉，click 就落空了
-  if (ev.target.closest('.grp-svg') || ev.target.closest('.pkg') || ev.target.closest('.back-btn-svg') ||
+  if (ev.target.closest('.grp-svg') || ev.target.closest('.island-svg') || ev.target.closest('.pkg') || ev.target.closest('.back-btn-svg') ||
       ev.target.closest('.grp-tools') || ev.target.closest('.grp-rename') || ev.target.closest('.focus-group-svg') ||
       ev.target.closest('.band-edit-svg') || ev.target.closest('.inline-edit') || ev.target.closest('.loose-svg')) return;
   drag = { x: ev.clientX, y: ev.clientY, vx: view.x, vy: view.y, moved: false };

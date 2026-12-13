@@ -15,12 +15,20 @@ function showGroup(g, asContext = true) {
       placeholder="${esc(ph)}" title="点这里编辑，失焦保存到仓库">${esc(val)}</div>`;
 
   // 头部：类型、名字（可以点开改）、路径、计数
-  // 自定义分组：类型那两个字换成「自定义分组」，名字仍是可改的（改的是分组的名字，见失焦保存处）
+  // 自定义分组：类型那两个字换成「自定义分组」，名字仍是可改的（改的是框的第一行显示的那个，见失焦保存处）
   const manual = !!g.manual;
   const gone = manual ? ((splitOf(g.path) || {}).missing || []) : [];
-  let html = panelHead('grp', editable('label', 'phead-name', g.label || g.display || g.path, manual ? '自定义分组的名字' : '模块名'), g.path,
-    `${len(g.packages)} 个包 · 层 ${g.min}~${g.max} · 上游 ${g.inDegree} · 下游 ${g.outDegree}` +
-    (gone.length ? ` · ${gone.length} 个包已不在` : ''), manual ? '自定义分组' : undefined, manual);
+  // 头部的名字和图上的框、面包屑是同一个写法（见 displayName）；完整路径在下面那一行
+  let html = panelHead('grp', editable('label', 'phead-name', displayName(g), manual ? '自定义分组的名字' : '模块名'), g.path,
+    // 层号用模块在图上的那一行（第 N 层），和图左边一样；孤岛包组、未连到入口的不占层
+    `${len(g.packages)} 个包 · ${layerText(g)} · 上游 ${g.inDegree} · 下游 ${g.outDegree}` +
+    (gone.length ? ` · ${gone.length} 个包已不在` : ''), manual ? '自定义分组' : g.cycle ? '循环模块' : undefined, manual,
+    // 含入口包的模块：类型那几个字后面带「入口」「库入口」标签，和图上框里的标记呼应
+    entryMarks(g).map(m => `<span class="phead-tag${m === '库入口' ? ' lib' : ''}">${m}</span>`).join('') || undefined);
+  // 自定义分组的名字（标注文件里的键）不放在头部改：头部下面单独一小格，默认收着
+  if (manual) html += splitKeyBox(g);
+  // 循环模块：类型那里标出来以后，用一句话说明它是什么、该先做什么
+  if (g.cycle) html += '<div class="note">里面的包跨目录互相依赖，拆不开，要先解环。</div>';
   html += editable('role', 'role', g.role || '', '一句话职责，点这里填');
   html += editable('note', 'note-box', g.note || '', '详细说明（可选）：为什么这么分、有什么坑');
   // 不在它的模块视图里时，给一个入口进到图上看；已经在里面就不用了
@@ -34,7 +42,8 @@ function showGroup(g, asContext = true) {
 
   // 顺序：本次变更 → 已不在的包 → 这个模块的包 → 上游 → 下游
   if (ch.length) {
-    html += blk(`本次变更`, `${ch.length} 个包`, manual ? own(ch) : pkgRows(ch), true, 'file', 'group:changes');
+    // 标题平时是「本次变更」；比的是暂存区那一侧时写明「已暂存」还是「未暂存」（见 70-header.js 的 changeTitle）
+    html += blk(changeTitle(), `${ch.length} 个包`, manual ? own(ch) : pkgRows(ch), true, 'file', 'group:changes');
   }
   if (gone.length) {
     let inner = '';
@@ -57,12 +66,14 @@ function showGroup(g, asContext = true) {
       const other = pick(e);
       const t = A.groups.find(x => x.path === other);
       const flag = e.mutual ? '<span class="note warn">互引</span>' : '';
-      inner += `<div class="row grp-link${e.mutual ? ' orphan' : ''}" data-side="${side}" data-key="${esc(other)}" title="点一下在图上选中它；点箭头进到它的视图"><span class="mark">${mark}</span><span class="kind grp">模块</span><span class="name">${esc(t ? (t.label || t.display || t.path) : other)}</span>${flag}<span class="note">${e.count}</span><span class="go" title="进到这个模块自己的视图">↗</span></div>`;
+      inner += `<div class="row grp-link${e.mutual ? ' orphan' : ''}" data-side="${side}" data-key="${esc(other)}" title="点一下在图上选中它；点箭头进到它的视图"><span class="mark">${mark}</span><span class="kind grp">模块</span><span class="name">${esc(t ? displayName(t) : other)}</span>${flag}<span class="note">${e.count}</span><span class="go" title="进到这个模块自己的视图">↗</span></div>`;
     });
     html += blk(title, `${arr.length} 个`, inner, false, 'grp', 'group:' + side);
   };
-  edgeBlock('上游 · 被谁依赖', upstream, '↑', e => e.from, 'up');
-  edgeBlock('下游 · 依赖谁', downstream, '↓', e => e.to, 'down');
+  // 两块的标题以正在看的这个模块为主语：导入它的叫上游，它导入的叫下游。原来写「被谁依赖 / 依赖谁」，
+  // 没说是谁的上下游，容易读成整张图的
+  edgeBlock('上游 · 谁导入了我', upstream, '↑', e => e.from, 'up');
+  edgeBlock('下游 · 我导入了谁', downstream, '↓', e => e.to, 'down');
 
   panel.innerHTML = html;
   panelGroup = g;
@@ -133,7 +144,7 @@ function showPkg(p) {
     let inner = '', shown = 0;
     for (const [k, v] of groups) {
       if (!open && shown >= 12) break;
-      inner += `<div class="grp-head"><span class="tag">${v.g ? '模块' : '外部'}</span>${esc(v.g ? (v.g.label || v.g.display || v.g.path) : k)}</div>`;
+      inner += `<div class="grp-head"><span class="tag">${v.g ? '模块' : '外部'}</span>${esc(v.g ? displayName(v.g) : k)}</div>`;
       // 改过的包在依赖列表里也要认得出来
       for (const x of v.items) {
         if (!open && shown >= 12) break;
@@ -147,9 +158,10 @@ function showPkg(p) {
     }
     html += blk(title, `${arr.length} 个`, inner, false, 'pkg', 'pkg:' + key);
   };
-  // 被依赖的一方叫上游，依赖的一方叫下游，和中间的图、和架构图从上到下的方向一致
-  listDeps('上游 · 被依赖', ins, '↑', 'rev');
-  listDeps('下游 · 依赖', outs, '↓', 'deps');
+  // 以正在看的这个包为准：导入它的包叫上游，它导入的包叫下游，和中间的图、和架构图从上到下的方向一致；
+  // 标题以正在看的这个包为主语（「我」），和模块详情里的两块一个说法
+  listDeps('上游 · 谁导入了我', ins, '↑', 'rev');
+  listDeps('下游 · 我导入了谁', outs, '↓', 'deps');
 
   panel.innerHTML = html;
   markActive();
@@ -209,7 +221,7 @@ function changeBlock(fs, d) {
       inner += `<div class="row chg" data-file="${esc(pos.file || '')}" data-line="${pos.line || 0}" data-side="${side}" title="${esc(chgNote(x) || '点开看 diff')}" ><span class="mark ${cls}">${mark}</span><span class="kind sym">${esc(KIND_CN[x.Node.kind] || x.Node.kind)}</span><span class="name">${esc(x.Node.recv ? x.Node.recv + '.' + x.Node.name : x.Node.name)}</span><span class="note">${esc(chgNote(x))}</span></div>`;
     });
   }
-  return blk(`本次变更`, `${fs.length} 个文件 · ${rows.length} 个符号`, inner, true, 'file', 'pkg:changes');
+  return blk(changeTitle(), `${fs.length} 个文件 · ${rows.length} 个符号`, inner, true, 'file', 'pkg:changes');
 }
 
 // 「本次变更」里的一行文件：点开看整个文件的 diff。包的详情和「仓库文件」共用。
@@ -241,7 +253,7 @@ function showLoose() {
     byTop.get(t).forEach(c => { inner += fileChangeRow(c, escPath(t === '根目录' ? c.path : c.path.slice(t.length + 1))); });
   });
   panel.innerHTML = panelHead('out', '仓库文件', '不属于任何模块', `${looseFiles.length} 个文件有改动 · 不参与代码依赖，不占层`, '文件') +
-    blk(`本次变更`, `${looseFiles.length} 个文件`, inner, true, 'file', 'loose:changes');
+    blk(changeTitle(), `${looseFiles.length} 个文件`, inner, true, 'file', 'loose:changes');
   panelGroup = LOOSE;
   markActive();
 }
@@ -250,6 +262,18 @@ function showLoose() {
 function selectLoose() {
   selectedGroup = LOOSE.path;
   showLoose();
+  render();
+}
+
+// 架构图上点「孤岛包」：和点模块一个规矩，选中它，右栏换成它的详情（列出它的包）
+function selectIsland() {
+  const g = islandGroup();
+  if (!g) return;
+  // 已经选中、右栏正显示着它：再点一下不变，和点模块一个规矩。这样双击的第二下不会重画，
+  // 框还是原来那个元素，紧跟着到来的双击才找得到它、进得了视图
+  if (selectedGroup === g.path && panelGroup === g) return;
+  selectedGroup = g.path;
+  showGroup(g);
   render();
 }
 

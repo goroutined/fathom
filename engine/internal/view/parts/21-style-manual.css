@@ -1,0 +1,117 @@
+  /* ---------- 说明书：页面上各处的问号都指向它 ---------- */
+  /* 问号：跟在需要解释的词后面。看到的是一个 18 像素的小圆，可点区域向外扩一圈（::before），不撑高它所在的那一行，
+     所以页头不会因为它变高 */
+  .ask-btn {
+    position: relative; display: inline-flex; align-items: center; justify-content: center;
+    width: 18px; height: 18px; margin-left: 6px; padding: 0; border-radius: 50%;
+    border: 1.5px solid #2c5f94; background: #fff; color: #2c5f94;
+    font: 700 12.5px/1 -apple-system, "PingFang SC", system-ui, sans-serif; cursor: pointer;
+  }
+  .ask-btn:hover { background: #2c5f94; color: #fff; }
+  .ask-btn::before { content: ''; position: absolute; inset: -6px; border-radius: 50%; }
+
+  /* 弹框：一张居中的卡片，盖在半透明的遮罩上。宽度随窗口收，高度固定是窗口减去四周的留白（最多 780），正文不够放时自己滚动。
+     高度不跟着正文变：卡片是竖向居中的，正文一长一短，标签栏就跟着上下跳，刚点完一个标签再点旁边的会点空。
+     .on 是开着，.out 是正在关：开关各有一百多毫秒的动效，系统设了「减少动效」就不做 */
+  .manual {
+    position: fixed; inset: 0; z-index: 90; display: flex; align-items: center; justify-content: center;
+    padding: max(16px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom));
+  }
+  .manual[hidden] { display: none; }
+  .manual-mask { position: absolute; inset: 0; background: rgba(28,28,26,.52); opacity: 0; transition: opacity .16s ease-out; }
+  .manual.on .manual-mask { opacity: 1; }
+  .manual-card {
+    position: relative; display: flex; flex-direction: column;
+    width: min(100%, 640px); height: min(100%, 780px);
+    background: #fffdf8; border: 1px solid #b9d0ea; border-radius: 12px; overflow: hidden;
+    box-shadow: 0 18px 48px rgba(28,28,26,.3), 0 0 0 4px rgba(255,255,255,.3);
+    opacity: 0; transform: translateY(14px) scale(.96);
+    transition: transform .18s cubic-bezier(.2,.8,.3,1), opacity .16s ease-out;
+  }
+  .manual.on .manual-card { opacity: 1; transform: none; }
+  .manual.out .manual-mask { opacity: 0; transition-duration: .12s; }
+  .manual.out .manual-card { opacity: 0; transform: translateY(8px) scale(.97); transition-duration: .12s; }
+  @media (prefers-reduced-motion: reduce) { .manual-mask, .manual-card { transition: none; } }
+
+  /* 标题带：深蓝的横幅，底下压一道绿边；标题两侧各一个小菱形，像游戏里的公告牌。
+     关闭按钮 40 像素，在右上角，白边半透明白底，在深色横幅上认得出来 */
+  .manual-head {
+    position: relative; flex: none; padding: 16px 60px 14px; color: #fff; text-align: center;
+    background: linear-gradient(180deg, #2f659c, #1c4f86); border-bottom: 3px solid #1e9e6a;
+  }
+  .manual-head h2 {
+    display: flex; align-items: center; justify-content: center; gap: 12px; margin: 0;
+    font-size: 20px; font-weight: 700; line-height: 1.4; letter-spacing: 4px;
+  }
+  .manual-head h2::before, .manual-head h2::after { content: '◆'; font-size: 9px; color: #9ec3e8; letter-spacing: 0; }
+  .manual-x {
+    position: absolute; top: 9px; right: 9px; width: 40px; height: 40px; padding: 0; border-radius: 50%;
+    display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+    border: 1px solid rgba(255,255,255,.5); background: rgba(255,255,255,.14); color: #fff;
+    font: 400 26px/1 -apple-system, "PingFang SC", system-ui, sans-serif;
+  }
+  .manual-x:hover { background: rgba(255,255,255,.32); }
+
+  /* 标签栏：一个话题一个标签。选中的标签和正文连成一整块（白底、有边、顶上一道绿杠、盖住标签栏的底线），
+     没选中的平贴在灰底上。选没选中不只靠颜色：形状和绿杠都不一样。
+     标签多、窗口窄时换行：六个标签都露在外面，不用横向滚动去找（换到上一行的标签，白色的底边露在外面一条，无碍） */
+  .manual-tabs { flex: none; display: flex; flex-wrap: wrap; gap: 4px; padding: 10px 16px 0; background: #f4f6f9; border-bottom: 1px solid #dfe5ec; }
+  .manual-tab {
+    min-height: 40px; padding: 0 18px; margin-bottom: -1px; border-radius: 8px 8px 0 0; cursor: pointer;
+    border: 1px solid transparent; border-bottom: none; background: transparent; color: #2c5f94;
+    font: 600 15px/1.3 -apple-system, "PingFang SC", system-ui, sans-serif;
+  }
+  .manual-tab:hover { background: #eaf1f9; color: #1c4f86; }
+  .manual-tab.on, .manual-tab.on:hover { background: #fffdf8; border-color: #dfe5ec; border-bottom: 1px solid #fffdf8; color: var(--text); box-shadow: inset 0 3px 0 #1e9e6a; }
+
+  /* 正文：不够放时自己滚，滚到头也不带着后面的页面滚 */
+  .manual-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 18px 24px 22px; }
+  .manual-page { font-size: 15px; line-height: 1.8; color: var(--text); overflow-wrap: anywhere; }
+  .manual-page h3 {
+    margin: 20px 0 8px; padding-left: 10px; border-left: 3px solid #1e9e6a;
+    font-size: 16.5px; font-weight: 700; line-height: 1.5;
+  }
+  .manual-page p { margin: 0 0 10px; }
+  .manual-page ul, .manual-page ol { margin: 0 0 10px; padding-left: 22px; }
+  .manual-page li { margin-bottom: 6px; }
+  /* 一条里面再举的几个例子：缩进去，和外面的条目分得开 */
+  .manual-page li ul { margin: 6px 0 2px; }
+  /* 正文里引用的代码 */
+  .manual-page code { font: 500 13.5px/1.5 ui-monospace, "SF Mono", Menlo, monospace; background: #f1f4f8; border-radius: 4px; padding: 1px 5px; }
+  .manual-page a { color: #2c5f94; text-decoration: underline; text-underline-offset: 2px; }
+  .manual-page a:hover { color: #1c4f86; }
+  .manual-lead { font-size: 16px; font-weight: 600; }
+  /* 开头下面单独一行的记号说明（单个字母是包、花括号是模块）：浅底、虚线框，和正文分得开 */
+  .manual-note {
+    margin: 0 0 14px; padding: 10px 14px; border: 1px dashed #b9cde0; border-radius: 8px;
+    background: #f4f8fc; font-size: 14.5px; color: var(--text);
+  }
+  /* 小图：同一条线，默认很淡，选中连着的模块以后亮起来 */
+  .manual-demo {
+    display: flex; flex-wrap: wrap; gap: 8px 24px; margin: 10px 0 14px; padding: 12px 14px;
+    border: 1px solid #dfe5ec; border-radius: 8px; background: #fff;
+  }
+  .manual-demo span { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; color: var(--muted); }
+  .manual-demo svg { width: 96px; height: 20px; flex: none; }
+
+  /* 底部：一个大按钮。手机上它比右上角的关闭更好点 */
+  .manual-foot { flex: none; padding: 12px 20px 16px; text-align: center; background: #f4f6f9; border-top: 1px solid #dfe5ec; }
+  .manual-ok {
+    min-width: 180px; min-height: 44px; padding: 0 28px; border-radius: 22px; cursor: pointer;
+    border: 1px solid #1c4f86; background: #2c5f94; color: #fff;
+    font: 600 16px/1.2 -apple-system, "PingFang SC", system-ui, sans-serif;
+  }
+  .manual-ok:hover { background: #1c4f86; }
+
+  /* 用键盘走的时候，焦点落在哪一项要看得清 */
+  .manual :focus-visible { outline: 3px solid #1e9e6a; outline-offset: 2px; }
+
+  /* 窄窗口和手机：留白收一点，标题小一号 */
+  @media (max-width: 480px) {
+    .manual { padding-right: 10px; padding-left: 10px; }
+    .manual-head { padding: 14px 52px 12px; }
+    .manual-head h2 { font-size: 18px; letter-spacing: 3px; }
+    .manual-tabs { padding-right: 10px; padding-left: 10px; }
+    .manual-tab { padding: 0 12px; }
+    .manual-body { padding: 14px 16px 16px; }
+  }

@@ -102,14 +102,22 @@ async function openDiff(file, line, side) {
   await renderFile();
 }
 
-function closeCode() {
+// 关掉文件窗口。这一条历史是文件窗口自己压的（状态里带着 file，见 45-history.js 的 syncHistory），关窗口就等价于后退一步：
+// 刚才那一页原样回来（选中的包不变），前进键还能回到文件。页面是直接带着文件地址打开的、前面没有可退的那一条，
+// 才原地改地址。inPlace 为真表示正按浏览器的前进后退恢复页面，这时也只能原地关
+function closeCode(inPlace) {
   if (!codePane.classList.contains('on')) return;
+  const st = history.state;
+  if (!inPlace && st && st.fathom && st.file) { history.back(); return; }
   codePane.classList.remove('on');
   document.body.classList.remove('viewing-code');
   code = null;
   markActive();
   if (paneCtx && (paneCtx.pkg !== selectedPkg || paneCtx.mode !== mode)) { render(); fit(); }
   paneCtx = null;
+  // 正按前进后退恢复页面（或者第一次打开）时不写历史：这一刻页面还停在离开前的那一页，
+  // 拿它的状态去算地址和键会算错，会把落到的那一条当成「换了一屏」再压一条。落到的那一条自己的地址和状态才是对的
+  if (restoring) return;
   syncHistory();
   renderCrumb();
 }
@@ -117,9 +125,13 @@ function closeCode() {
 // 两个栏头：源码写的是哪个版本、停在第几行；diff 写的是哪两个版本比、改了多少行
 function renderHeads(hasDiff) {
   const c = code;
-  const cmp = DATA.diff ? `${DATA.diff.Base} → ${DATA.diff.Target}` : '';
+  // 两端叫什么：暂存区那一端写「暂存区」，比的是暂存区时再写明是「已暂存」还是「未暂存」（见 70-header.js 的 sideName、changeScope）
+  const baseName = sideName('base', DATA.diff ? DATA.diff.Base : '');
+  const targetName = sideName('target', DATA.diff ? DATA.diff.Target : '当前工作区');
+  const scope = changeScope() ? '（' + changeScope() + '）' : '';
+  const cmp = DATA.diff ? `${baseName} → ${targetName}${scope}` : '';
   diffHead.innerHTML = hasDiff ? `<b>diff</b><span>${esc(cmp)}</span><span>${esc(changeNum(fileChanges.find(x => x.path === c.file)))}</span>` : '';
-  const ver = c.ref ? `基线 ${DATA.diff ? DATA.diff.Base : c.ref}` : (DATA.diff ? DATA.diff.Target : '当前工作区');
+  const ver = c.ref ? `基线 ${sideName('base', DATA.diff ? DATA.diff.Base : c.ref)}` : targetName + scope;
   srcHead.innerHTML = `<b>源码</b><span>${esc(ver)}</span>` + (c.line ? `<span>第 ${c.line} 行</span>` : '');
 }
 
@@ -135,8 +147,9 @@ async function renderFile() {
     codePane.classList.add('on');
     document.body.classList.add('viewing-code');
   }
-  // 地址记下最后看的文件，面包屑多一段；换文件只原地改地址
-  syncHistory();
+  // 窗口从关到开，这里压一条历史；开着的时候换文件只原地改地址，这一条记的是最后看的文件（见 45-history.js）
+  // 按地址恢复出来的不算「刚打开」（见 closeCode 里同样的理由）
+  if (!restoring) syncHistory();
   renderCrumb();
   const mine = ++codeSeq;
   const c = code;
@@ -153,7 +166,8 @@ async function renderFile() {
   markActive();
 
   if (binary) return;
-  const get = url => fetch(url).then(r => { if (!r.ok) throw new Error(r.text()); return r.text(); });
+  // 出错时把服务端那句原因带出来（比如「基线里没有这个文件」）；r.text() 是个 Promise，直接拼上去只剩「[object Promise]」
+  const get = url => fetch(url).then(async r => { if (!r.ok) throw new Error((await r.text()).trim() || ('HTTP ' + r.status)); return r.text(); });
   get(apiUrl('/api/file', { path: c.file, ref: c.ref, target: DATA.targetRef }))
     .then(t => { if (mine === codeSeq) renderSrc(t); },
           e => { if (mine === codeSeq) srcBody.textContent = '读取失败：' + e.message; });
@@ -275,7 +289,7 @@ function markActive() {
   if (r.top < pr.top + 50 || r.bottom > pr.bottom - 20) asideEl.scrollTop += r.top - pr.top - 80;
 }
 
-document.getElementById('codeClose').addEventListener('click', closeCode);
+document.getElementById('codeClose').addEventListener('click', () => closeCode());
 document.addEventListener('keydown', ev => { if (ev.key === 'Escape' && codePane.classList.contains('on')) closeCode(); });
 
 // diff 和源码两栏的宽度可拖

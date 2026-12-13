@@ -4,6 +4,10 @@
 // 提交快照按 commit 缓存：切基线时第一次要在临时 worktree 里索引，之后直接读库。
 // 两种都落在用户缓存目录，和仓库解耦；页面上每次刷新都会走一遍这里，
 // 所以「模型改了代码，刷新就能看到」不需要重启服务。
+//
+// 指纹和 commit 只说明「仓库是什么样」，不说明「插件怎么读它」。所以每份快照还记着
+// 插件的规则版本（见 index.RuleVersioned）：插件改了规则，同一个仓库也是另一张图，
+// 旧快照读不到，自动重新生成，用户不用清缓存。
 package snapshot
 
 import (
@@ -28,12 +32,13 @@ const (
 // Loader 加载一个仓库的图。同一个 Loader 一次只索引一个仓库：
 // 索引是 CPU 密集的，并行只会互相拖慢，还会让同一份快照写两遍。
 type Loader struct {
-	src index.Source
-	mu  sync.Mutex
+	src   index.Source
+	rules int // 插件的规则版本。建 Loader 时问一次，之后读写快照都带着它
+	mu    sync.Mutex
 }
 
 // New 建一个用指定语言插件的加载器。
-func New(src index.Source) *Loader { return &Loader{src: src} }
+func New(src index.Source) *Loader { return &Loader{src: src, rules: index.RuleVersion(src)} }
 
 // Result 是一次工作区加载的结果和它的来路，诊断输出用。
 type Result struct {
@@ -51,7 +56,7 @@ func (l *Loader) Worktree(repo string, force bool) (*Result, error) {
 	defer l.mu.Unlock()
 
 	res := &Result{Info: git.Inspect(repo)}
-	st, err := store.Open(repo, l.src.Lang())
+	st, err := l.open(repo)
 	if err != nil {
 		return nil, err
 	}
@@ -90,6 +95,14 @@ func (l *Loader) Worktree(repo string, force bool) (*Result, error) {
 	return res, store.Touch(repo, g.Module)
 }
 
+// StagedName 是暂存区在对比结果里的名字。
+const StagedName = "暂存区"
+
+// open 打开这个仓库的快照库，带上插件的规则版本。
+func (l *Loader) open(repo string) (*store.Store, error) {
+	return store.Open(repo, l.src.Lang(), l.rules)
+}
+
 // AtRef 返回某个 ref（分支、tag、commit 都行）当时的图，顺带给出解析后的 commit。
 // 按 commit 缓存：第一次在临时 worktree 里索引并存库，之后直接读。
 func (l *Loader) AtRef(repo, ref string) (*schema.Graph, string, error) {
@@ -100,49 +113,139 @@ func (l *Loader) AtRef(repo, ref string) (*schema.Graph, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	st, err := store.Open(repo, l.src.Lang())
+	st, err := l.open(repo)
 	if err != nil {
 		return nil, "", err
 	}
 	defer st.Close()
-
-	if g, ok, _ := st.Load(store.KindCommit, hash); ok {
-		// 库里的 Root 是索引时的临时目录，对外一律报仓库本身
-		g.Root = repo
-		return g, hash, store.Touch(repo, g.Module)
-	}
-
-	dir, cleanup, err := git.Checkout(repo, hash)
+	g, err := l.commitGraph(repo, hash, st)
 	if err != nil {
 		return nil, "", err
+	}
+	return g, hash, store.Touch(repo, g.Module)
+}
+
+// At 返回对比一端的图。ref 可以是分支、tag、提交，也可以是暂存区（git.IndexRef）。
+// 页面、命令行都从这里拿目标版本的图，不用各自判断哪一种写法是暂存区。
+func (l *Loader) At(repo, ref string) (*schema.Graph, error) {
+	if git.IsStaging(repo, ref) {
+		return l.Staged(repo)
+	}
+	g, _, err := l.AtRef(repo, ref)
+	return g, err
+}
+
+// Staged 返回暂存区的图：HEAD 加上已经 git add 的改动，不含没 add 的新文件。
+//
+// 暂存区和最近一次提交一样时，它就是 HEAD 的图，直接用那份提交快照。
+// 不一样时把暂存区导出到临时目录索引（见 git.ExportIndex），按「HEAD 加暂存区内容」的指纹存库：
+// git add 以后指纹变了才重新索引，没动就是读库。用户的仓库一个字节都不写。
+// 暂存区有没解决的冲突时导不出来，返回的就是这句人话。
+func (l *Loader) Staged(repo string) (*schema.Graph, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	head, err := git.Resolve(repo, "HEAD")
+	if err != nil {
+		return nil, err
+	}
+	st, err := l.open(repo)
+	if err != nil {
+		return nil, err
+	}
+	defer st.Close()
+
+	if same, err := git.StagedEmpty(repo); err == nil && same {
+		g, err := l.commitGraph(repo, head, st)
+		if err != nil {
+			return nil, err
+		}
+		return g, store.Touch(repo, g.Module)
+	}
+
+	key, err := git.StagedKey(repo, head)
+	if err != nil {
+		return nil, err
+	}
+	if g, ok, _ := st.Load(store.KindStaged, key); ok {
+		// 库里的 Root 是导出时的临时目录，对外一律报仓库本身
+		g.Root = repo
+		return g, store.Touch(repo, g.Module)
+	}
+
+	dir, cleanup, err := git.ExportIndex(repo)
+	if err != nil {
+		return nil, err
 	}
 	defer cleanup()
 
 	g, err := index.Build(context.Background(), l.src, dir)
 	if err != nil {
-		return nil, "", err
+		return nil, err
+	}
+	g.Root = repo
+	if err := st.Save(store.KindStaged, key, g); err != nil {
+		return nil, err
+	}
+	if err := st.KeepN(commitKeep, worktreeKeep); err != nil {
+		return nil, err
+	}
+	return g, store.Touch(repo, g.Module)
+}
+
+// commitGraph 取某个提交的图：库里有就读，没有就在临时 worktree 里索引一份存库。
+// 调用方负责给仓库加锁、开关库。
+func (l *Loader) commitGraph(repo, hash string, st *store.Store) (*schema.Graph, error) {
+	if g, ok, _ := st.Load(store.KindCommit, hash); ok {
+		// 库里的 Root 是索引时的临时目录，对外一律报仓库本身
+		g.Root = repo
+		return g, nil
+	}
+
+	dir, cleanup, err := git.Checkout(repo, hash)
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+
+	g, err := index.Build(context.Background(), l.src, dir)
+	if err != nil {
+		return nil, err
 	}
 	g.Root = repo
 	if err := st.Save(store.KindCommit, hash, g); err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	if err := st.KeepN(commitKeep, worktreeKeep); err != nil {
-		return nil, "", err
+		return nil, err
 	}
-	return g, hash, store.Touch(repo, g.Module)
+	return g, nil
 }
 
 // Fork 求两个版本对比的基线：拿分叉点，不拿 base 的 tip。
 // 预判 PR 时 base 分支在分叉后往往又往前走了，直接比两个 tip，
 // 会把 base 后来的改动算成本分支「删掉的」。返回分叉点的 hash 和给人看的标签。
 // target 为空表示和工作区比，分叉点按 HEAD 算。
+// base 或 target 是暂存区（git.IndexRef）时也按 HEAD 算：暂存区是 HEAD 加上 git add 的改动，不是另一个分支。
 func Fork(repo, base, target string) (string, string, error) {
+	baseStaged := git.IsStaging(repo, base)
+	if git.IsStaging(repo, target) {
+		target = "HEAD"
+	}
+	from := base
+	if baseStaged {
+		from = "HEAD"
+	}
 	if target == "" {
 		target = "HEAD"
 	}
-	hash, err := git.MergeBase(repo, base, target)
+	hash, err := git.MergeBase(repo, from, target)
 	if err != nil {
 		return "", "", err
+	}
+	if baseStaged {
+		// 暂存区就是从 HEAD 出发的，不存在「分叉点」这一说
+		return hash, StagedName, nil
 	}
 	name := base
 	// 首页手选的提交是 40 位哈希，标签里用前 8 位

@@ -1,6 +1,8 @@
 // Command fathomctl 是 fathom 的命令行入口。
 //
-// 不带子命令时索引一个仓库，把图存进用户缓存目录的 SQLite，下次能直接读。
+// 不带参数显示总览；每个命令的参数说明和例子用 fathomctl <命令> -help 看。
+// 帮助文字和参数定义都在 usage.go 的一张表里，总览和各个命令的帮助都从那里读。
+// index 给一个仓库建索引，把图存进用户缓存目录的 SQLite，下次能直接读。
 // 语言由插件认领（go.mod、package.json……），认不出就在 .fathom/config.yaml 里写 lang。
 //
 //	diff 子命令比较 HEAD 快照和当前工作区，输出结构层面的变化。
@@ -9,14 +11,15 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
 	"runtime/pprof"
+	"strings"
 	"time"
 
 	"github.com/goroutined/fathom/engine/internal/arch"
@@ -32,59 +35,16 @@ import (
 )
 
 func main() {
-	if len(os.Args) > 1 {
-		switch os.Args[1] {
-		case "diff":
-			runDiff(os.Args[2:])
-			return
-		case "view":
-			runView(os.Args[2:])
-			return
-		case "serve":
-			runServe(os.Args[2:])
-			return
-		case "cache":
-			runCache(os.Args[2:])
-			return
-		case "index":
-			// index 是默认子命令，写出来也得认；不摘掉它，flag 解析会在第一个非选项参数处停下
-			runIndex(os.Args[2:])
-			return
-		case "arch":
-			runArch(os.Args[2:])
-			return
-		case "upgrade":
-			runUpgrade(os.Args[2:])
-			return
-		case "start":
-			runStart(os.Args[2:])
-			return
-		case "stop":
-			runStop(os.Args[2:])
-			return
-		case "status":
-			runStatus(os.Args[2:])
-			return
-		case "version", "-v", "-version", "--version":
-			runVersion()
-			return
-		}
-	}
-	runIndex(os.Args[1:])
+	os.Exit(dispatch(os.Args[1:], os.Stdout, os.Stderr))
 }
 
 func runIndex(args []string) {
-	var (
-		repo    = flag.String("repo", ".", "仓库路径")
-		jsonOut = flag.String("json", "", "把整张图写成 JSON 到指定文件")
-		dotOut  = flag.String("dot", "", "把包级依赖图写成 DOT 到指定文件")
-		profile = flag.Bool("profile", false, "输出分阶段耗时（冷启动/热启动/go list/建图）")
-		rebuild = flag.Bool("rebuild", false, "忽略缓存，强制重新索引")
-		cpuProf = flag.String("cpuprofile", "", "把 CPU 采样写到指定文件，排查索引慢在哪儿")
-	)
-	flag.CommandLine.Parse(args)
-	if *cpuProf != "" {
-		f, err := os.Create(*cpuProf)
+	fs := newFlagSet(indexCommand)
+	mustParse(indexCommand, fs, args)
+	repo, jsonOut, dotOut := flagStr(fs, "repo"), flagStr(fs, "json"), flagStr(fs, "dot")
+	profile, rebuild, cpuProf := flagBool(fs, "profile"), flagBool(fs, "rebuild"), flagStr(fs, "cpuprofile")
+	if cpuProf != "" {
+		f, err := os.Create(cpuProf)
 		if err != nil {
 			fatalf("创建 profile 文件失败: %v", err)
 		}
@@ -95,7 +55,7 @@ func runIndex(args []string) {
 		defer pprof.StopCPUProfile()
 	}
 
-	abs, err := filepath.Abs(*repo)
+	abs, err := filepath.Abs(repo)
 	if err != nil {
 		fatalf("解析仓库路径失败: %v", err)
 	}
@@ -113,7 +73,7 @@ func runIndex(args []string) {
 	)
 
 	info := git.Inspect(abs)
-	if *profile {
+	if profile {
 		start := time.Now()
 		tp, ok := src.(timingPlugin)
 		if !ok {
@@ -128,28 +88,28 @@ func runIndex(args []string) {
 		source = "诊断模式"
 	} else {
 		var err error
-		g, source, elapsed, saveDur, info, err = loadOrIndex(abs, *rebuild, src)
+		g, source, elapsed, saveDur, info, err = loadOrIndex(abs, rebuild, src)
 		if err != nil {
 			fatalf("%v", err)
 		}
 	}
 
 	printStats(g, source, elapsed, saveDur, &info)
-	if *profile {
+	if profile {
 		printTiming(timing)
 	}
 
-	if *jsonOut != "" {
-		if err := writeJSON(*jsonOut, g); err != nil {
+	if jsonOut != "" {
+		if err := writeJSON(jsonOut, g); err != nil {
 			fatalf("写 JSON 失败: %v", err)
 		}
-		fmt.Fprintf(os.Stderr, "\nJSON → %s\n", *jsonOut)
+		fmt.Fprintf(os.Stderr, "\nJSON → %s\n", jsonOut)
 	}
-	if *dotOut != "" {
-		if err := os.WriteFile(*dotOut, []byte(schema.PackageDOT(g)), 0o644); err != nil {
+	if dotOut != "" {
+		if err := os.WriteFile(dotOut, []byte(schema.PackageDOT(g)), 0o644); err != nil {
 			fatalf("写 DOT 失败: %v", err)
 		}
-		fmt.Fprintf(os.Stderr, "DOT  → %s\n", *dotOut)
+		fmt.Fprintf(os.Stderr, "DOT  → %s\n", dotOut)
 	}
 }
 
@@ -158,18 +118,12 @@ func runIndex(args []string) {
 // 给 Agent 用的入口：大模型看不了图，但读得了文本，就能回答「分几层、哪些模块在哪层、
 // 谁依赖谁、哪里有环」。只写标准输出、不落任何文件，调用方想存自己重定向。
 // 和页面上画的是同一份骨架，也会读仓库里的 .fathom/architecture.yaml 标注。
+// -pin-entries 是旧排法（入口固定在第 0 层），默认关着；只影响架构图怎么算，不影响索引。
 func runArch(args []string) {
-	fs := flag.NewFlagSet("arch", flag.ExitOnError)
-	var (
-		repo    = fs.String("repo", ".", "仓库路径")
-		jsonOut = fs.Bool("json", false, "输出 JSON（给程序读），默认输出文本")
-		pkgs    = fs.Bool("pkgs", false, "列出每个模块的全部包，以及每个包所在的层")
-		layers  = fs.String("layers", "", "分层规则：留空是从基础往上数（默认），entry 是从入口往下数（试验）")
-	)
-	if err := fs.Parse(args); err != nil {
-		fatalf("%v", err)
-	}
-	abs, err := filepath.Abs(*repo)
+	fs := newFlagSet(archCommand)
+	mustParse(archCommand, fs, args)
+	jsonOut, pkgs, pin := flagBool(fs, "json"), flagBool(fs, "pkgs"), flagBool(fs, "pin-entries")
+	abs, err := filepath.Abs(flagStr(fs, "repo"))
 	if err != nil {
 		fatalf("解析仓库路径失败: %v", err)
 	}
@@ -182,12 +136,9 @@ func runArch(args []string) {
 	if err != nil {
 		fatalf("%v", err)
 	}
-	if *layers != "" && *layers != string(arch.LayerFromEntry) {
-		fatalf("-layers 只能是 entry（从入口往下数，试验）")
-	}
-	a := view.ArchitectureWith(abs, g, arch.LayerMode(*layers))
+	a := view.ArchitectureWith(abs, g, arch.Options{PinEntries: pin})
 	stale := view.StaleAnnotations(abs, a)
-	if *jsonOut {
+	if jsonOut {
 		out, err := json.MarshalIndent(view.ArchReport{
 			Architecture: a, Packages: view.PackageBands(a), Repo: abs, Lang: g.Lang, Module: g.Module, Stale: stale,
 		}, "", "  ")
@@ -198,7 +149,7 @@ func runArch(args []string) {
 		return
 	}
 	fmt.Print(view.ArchitectureText(a, view.ArchTextOptions{
-		Repo: abs, Lang: g.Lang, Module: g.Module, WithPackages: *pkgs, Stale: stale,
+		Repo: abs, Lang: g.Lang, Module: g.Module, WithPackages: pkgs, Stale: stale, PinEntries: pin,
 	}))
 }
 
@@ -310,95 +261,105 @@ func fatalf(format string, args ...any) {
 	os.Exit(1)
 }
 
-// runDiff 比较 HEAD 快照和当前工作区，输出结构层面的变化。
+// runDiff 比较两个版本，输出结构层面的变化。
 //
-// 基线来自索引时存下的 commit 快照。没有基线就明确提示怎么建，
-// 不做「临时索引一个 HEAD」这种隐式兜底——那会让用户误以为结果可信。
+// 两端怎么解析和页面完全一致（见 snapshot.Loader.Compare）：只带 -base 时目标是工作区，
+// 都不带时是 HEAD 对工作区，基线一律取分叉点而不是 base 的 tip。
+// 开头那句「谁跟谁比」和后面的清单都由 diff.Render 按后端给的标签来写，这里不另写一套。
 func runDiff(args []string) {
-	fs := flag.NewFlagSet("diff", flag.ExitOnError)
-	var (
-		repo    = fs.String("repo", ".", "仓库路径")
-		jsonOut = fs.String("json", "", "把比较结果写成 JSON 到指定文件")
-		baseRef = fs.String("base", "", "基线 ref，默认 HEAD")
-		target  = fs.String("target", "", "目标 ref，默认工作区")
-	)
-	if err := fs.Parse(args); err != nil {
-		fatalf("%v", err)
+	fs := newFlagSet(diffCommand)
+	mustParse(diffCommand, fs, args)
+	baseRef, target, err := diffEnds(fs)
+	if err != nil {
+		usageFail(diffCommand, "%v", err)
 	}
 
-	abs, err := filepath.Abs(*repo)
+	abs, err := filepath.Abs(flagStr(fs, "repo"))
 	if err != nil {
 		fatalf("解析仓库路径失败: %v", err)
 	}
-	src, err := pickPlugin(abs)
+	start := time.Now()
+	cmp, err := compareAt(abs, baseRef, target)
 	if err != nil {
 		fatalf("%v", err)
 	}
+	r := cmp.Diff
 
-	var (
-		baseGraph, targetGraph *schema.Graph
-		baseLabel, targetLabel string
-		indexDur               time.Duration
-	)
-
-	if *baseRef != "" || *target != "" {
-		// 两个版本对比：两边都用临时 worktree 检出，完全不碰当前工作区。
-		// 预判 PR 就是这条路径。
-		start := time.Now()
-		baseGraph, baseLabel, err = graphAtRef(abs, *baseRef, src)
-		if err != nil {
-			fatalf("%v", err)
-		}
-		targetGraph, targetLabel, err = graphAtRef(abs, *target, src)
-		if err != nil {
-			fatalf("%v", err)
-		}
-		indexDur = time.Since(start)
-	} else {
-		info := git.Inspect(abs)
-		if !info.IsRepo {
-			fatalf("%s 不是 git 仓库，没有基线可比", abs)
-		}
-
-		st, err := store.Open(abs, src.Lang())
-		if err != nil {
-			fatalf("%v", err)
-		}
-		defer st.Close()
-
-		var ok bool
-		baseGraph, ok, err = st.Load(store.KindCommit, info.Head)
-		if err != nil {
-			fatalf("%v", err)
-		}
-		if !ok {
-			fatalf("没有 HEAD 的基线快照。\n" +
-				"先在工作区干净时跑一次 fathomctl -repo <路径> 建立基线，再来比较。\n" +
-				"或者用 -base/-target 指定两个版本。")
-		}
-		baseLabel = "HEAD " + shortHash(info.Head)
-
-		start := time.Now()
-		targetGraph, err = index.Build(context.Background(), src, abs)
-		if err != nil {
-			fatalf("%v", err)
-		}
-		indexDur = time.Since(start)
-		targetLabel = "工作区"
-	}
-
-	r := diff.Compare(baseGraph, targetGraph, baseLabel, targetLabel)
-
-	if *jsonOut != "" {
+	if jsonOut := flagStr(fs, "json"); jsonOut != "" {
 		r.SortForJSON()
-		if err := writeJSON(*jsonOut, r); err != nil {
+		if err := writeJSON(jsonOut, r); err != nil {
 			fatalf("写 JSON 失败: %v", err)
 		}
-		fmt.Fprintf(os.Stderr, "JSON → %s\n", *jsonOut)
+		fmt.Fprintf(os.Stderr, "JSON → %s\n", jsonOut)
 	}
 
 	fmt.Print(diff.Render(r))
-	fmt.Fprintf(os.Stderr, "索引工作区 %v\n", indexDur.Round(time.Millisecond))
+	fmt.Fprintf(os.Stderr, "准备对比 %v\n", time.Since(start).Round(time.Millisecond))
+}
+
+// compareAt 按命令行的 base、target 准备好一次对比，给 runDiff 和测试共用。
+//
+// 只负责把参数翻译成和页面一样的调用；两端怎么解析由 snapshot 决定。
+// 基线或目标建不起来时返回的就是给人看的原因，不夹带 git 的原始报错。
+func compareAt(repo, base, target string) (*snapshot.Comparison, error) {
+	ld, _, err := newLoader(repo)
+	if err != nil {
+		return nil, err
+	}
+	cmp, err := compareWith(ld, repo, base, target)
+	if err != nil {
+		return nil, err
+	}
+	if !cmp.IsRepo {
+		return nil, fmt.Errorf("%s 不是 git 仓库，没有基线可比", repo)
+	}
+	return cmp, nil
+}
+
+// compareWith 走和页面同一条解析（见 snapshot.Loader.Compare），diff 和导出的 HTML 共用。
+// 哪一端建不起来都返回后端给人看的原因，含「不是 git 仓库，没有暂存区」；不是 git 仓库、又没带暂存区的不算错。
+func compareWith(ld *snapshot.Loader, repo, base, target string) (*snapshot.Comparison, error) {
+	cmp, err := ld.Compare(repo, base, target)
+	if err != nil {
+		return nil, err
+	}
+	if cmp.CompareError != "" {
+		return nil, errors.New(cmp.CompareError)
+	}
+	if cmp.BaselineError != "" {
+		return nil, errors.New(cmp.BaselineError)
+	}
+	return cmp, nil
+}
+
+// diffEnds 把 diff 的参数翻译成对比的两端，并挡住说不通的组合。
+//
+// 两个开关都不带就是全部未提交的改动，和原来一样。-staged 是「将要提交的内容和最近一次提交比」，
+// 等于 -target index；-unstaged 是「工作区和暂存区比」，等于 -base index。
+// index 是后端定的保留值（git.IndexRef），表示暂存区；两端怎么按它建图、「谁跟谁比」怎么写都由后端决定。
+// 开关和 -base、-target 是同一件事的两种写法，一起给就不知道该听谁的，所以直接报错，并说清该用哪个。
+func diffEnds(fs *flag.FlagSet) (base, target string, err error) {
+	base, target = flagStr(fs, "base"), flagStr(fs, "target")
+	staged, unstaged := flagBool(fs, "staged"), flagBool(fs, "unstaged")
+	given := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
+	both := given["base"] || given["target"]
+	switch {
+	case staged && unstaged:
+		return "", "", errors.New("-staged 和 -unstaged 不能一起用：-staged 是将要提交的内容和最近一次提交比，" +
+			"-unstaged 是工作区和暂存区比。想看全部未提交的改动，两个都不带")
+	case staged && both:
+		return "", "", errors.New("-staged 不能和 -base、-target 一起用：它等于 -target index，基线固定是最近一次提交。" +
+			"要和别的版本比就不带 -staged，把 index 写在要表示暂存区的那一端")
+	case unstaged && both:
+		return "", "", errors.New("-unstaged 不能和 -base、-target 一起用：它等于 -base index，目标固定是工作区。" +
+			"要和别的版本比就不带 -unstaged，把 index 写在要表示暂存区的那一端")
+	case staged:
+		target = git.IndexRef
+	case unstaged:
+		base = git.IndexRef
+	}
+	return base, target, nil
 }
 
 func shortHash(h string) string {
@@ -420,114 +381,50 @@ func loadOrIndex(abs string, force bool, src index.Source) (*schema.Graph, strin
 
 // runView 生成自包含的 HTML 交互原型。
 //
-// 有 HEAD 基线时顺带把结构变化叠在地图上，所以能直接看出「改动落在哪」。
+// 对比的两端和 serve、diff 走同一条解析（见 compareWith）：-base、-target 可以写 index，表示暂存区；
+// 都不带就是最近一次提交对工作区。有基线时把结构变化和文件级的变更叠在地图上，所以能直接看出「改动落在哪」。
 func runView(args []string) {
-	fs := flag.NewFlagSet("view", flag.ExitOnError)
-	var (
-		repo    = fs.String("repo", ".", "仓库路径")
-		out     = fs.String("out", "fathom.html", "输出的 HTML 文件")
-		baseRef = fs.String("base", "", "基线 ref，默认 HEAD")
-		target  = fs.String("target", "", "目标 ref，默认工作区")
-	)
-	if err := fs.Parse(args); err != nil {
-		fatalf("%v", err)
-	}
+	fs := newFlagSet(viewCommand)
+	mustParse(viewCommand, fs, args)
+	out, baseRef, target := flagStr(fs, "out"), flagStr(fs, "base"), flagStr(fs, "target")
 
-	abs, err := filepath.Abs(*repo)
+	abs, err := filepath.Abs(flagStr(fs, "repo"))
 	if err != nil {
 		fatalf("解析仓库路径失败: %v", err)
 	}
-	src, err := pickPlugin(abs)
+	ld, _, err := newLoader(abs)
 	if err != nil {
 		fatalf("%v", err)
 	}
-
-	var (
-		g                 *schema.Graph
-		r                 *diff.Result
-		changes           []git.FileChange
-		base              string // 归一后的基线 ref，空的按 HEAD 算
-		source            string
-		elapsed, indexDur time.Duration
-	)
-
-	if *baseRef != "" || *target != "" {
-		// 跨版本对比：两边都走临时 worktree，不碰工作区
-		start := time.Now()
-		var baseGraph *schema.Graph
-		var targetLabel string
-		fork, forkLabel, ferr := snapshot.Fork(abs, *baseRef, *target)
-		if ferr != nil {
-			fatalf("%v", ferr)
-		}
-		baseGraph, _, err = graphAtRef(abs, fork, src)
-		if err != nil {
-			fatalf("%v", err)
-		}
-		g, targetLabel, err = graphAtRef(abs, *target, src)
-		if err != nil {
-			fatalf("%v", err)
-		}
-		indexDur = time.Since(start)
-		source = "两个版本对比"
-		r = diff.Compare(baseGraph, g, forkLabel, targetLabel)
-		base = fork
-		changes, err = git.Changes(abs, base, *target)
-		if err != nil {
+	start := time.Now()
+	cmp, err := compareWith(ld, abs, baseRef, target)
+	if err != nil {
+		fatalf("%v", err)
+	}
+	// 文件级的变更和服务里取的是同一份（见 server 的 load）
+	var changes []git.FileChange
+	if cmp.BaseRef != "" {
+		if changes, err = git.Changes(abs, cmp.BaseRef, cmp.TargetRef); err != nil {
 			fatalf("列变更文件失败: %v", err)
 		}
-	} else {
-		var info git.Info
-		g, source, elapsed, _, info, err = loadOrIndex(abs, false, src)
-		if err != nil {
-			fatalf("%v", err)
-		}
-		if info.IsRepo {
-			if st, err := store.Open(abs, src.Lang()); err == nil {
-				if base, ok, _ := st.Load(store.KindCommit, info.Head); ok {
-					r = diff.Compare(base, g, "HEAD "+shortHash(info.Head), "工作区")
-				}
-				st.Close()
-			}
-			base = "HEAD"
-			if changes, err = git.Changes(abs, base, ""); err != nil {
-				fatalf("列变更文件失败: %v", err)
-			}
-		}
 	}
-
-	html, err := view.Render(abs, g, r, view.Options{Changes: changes, BaseRef: base})
+	html, err := view.Render(abs, cmp.Graph, cmp.Diff, view.Options{
+		Changes: changes, BaseRef: cmp.BaseRef, TargetRef: cmp.TargetRef,
+	})
 	if err != nil {
 		fatalf("%v", err)
 	}
-	if err := os.WriteFile(*out, []byte(html), 0o644); err != nil {
+	if err := os.WriteFile(out, []byte(html), 0o644); err != nil {
 		fatalf("写 HTML 失败: %v", err)
 	}
 
-	fmt.Printf("页面   %s\n", *out)
-	if indexDur > 0 {
-		fmt.Printf("耗时   %v\n", indexDur.Round(time.Millisecond))
-	} else {
-		fmt.Printf("来源   %s（%v）\n", source, elapsed.Round(time.Millisecond))
-	}
-	if r != nil && !r.Empty() {
-		fmt.Printf("变更   %d 个符号 / %d 条边\n", len(r.Nodes), len(r.Edges))
+	fmt.Printf("页面   %s\n", out)
+	fmt.Printf("耗时   %v\n", time.Since(start).Round(time.Millisecond))
+	if cmp.Diff != nil && !cmp.Diff.Empty() {
+		fmt.Printf("变更   %d 个符号 / %d 条边\n", len(cmp.Diff.Nodes), len(cmp.Diff.Edges))
 	} else {
 		fmt.Printf("变更   无\n")
 	}
-}
-
-// graphAtRef 返回某个 ref 当时的图和展示用的标签。按 commit 缓存，第二次起直接读库。
-func graphAtRef(repo, ref string, src index.Source) (*schema.Graph, string, error) {
-	g, _, err := snapshot.New(src).AtRef(repo, ref)
-	if err != nil {
-		return nil, "", err
-	}
-	label := ref
-	if label == "" {
-		label = "HEAD"
-	}
-	return g, label, nil
 }
 
 // runServe 起一个本地服务，页面和文件都从它拿。
@@ -535,31 +432,24 @@ func graphAtRef(repo, ref string, src index.Source) (*schema.Graph, string, erro
 // 服务不绑仓库：仓库和对比的两端都写在 URL 里（/?repo=&base=&target=），
 // 不带 repo 就是选仓库的首页。只监听回环地址，这个服务读的是本地代码。
 func runServe(args []string) {
-	fs := flag.NewFlagSet("serve", flag.ExitOnError)
-	var (
-		repo    = fs.String("repo", "", "直接打开这个仓库；不给就进选仓库的首页")
-		addr    = fs.String("addr", "127.0.0.1:8899", "监听地址")
-		baseRef = fs.String("base", "", "默认基线 ref，默认 HEAD；页面可以用 ?base= 换")
-		target  = fs.String("target", "", "默认目标 ref，默认工作区")
-	)
-	if err := fs.Parse(args); err != nil {
-		fatalf("%v", err)
-	}
+	fs := newFlagSet(serveCommand)
+	mustParse(serveCommand, fs, args)
+	o := optionsFrom(fs)
 	// -repo 是可选的：给了就直接打开它，没给就进选仓库的首页
-	var defRepo string
-	if *repo != "" {
-		var err error
-		defRepo, err = filepath.Abs(*repo)
+	if o.repo != "" {
+		abs, err := filepath.Abs(o.repo)
 		if err != nil {
 			fatalf("解析仓库路径失败: %v", err)
 		}
+		o.repo = abs
 	}
 
 	srv := server.New(pickPlugin)
-	srv.Version, srv.Addr = currentBuild().label(), *addr
+	srv.Version, srv.Addr = currentBuild().label(), o.addr
 	srv.Langs = registered()
 	srv.PickAuto = pickPluginAuto
-	srv.DefaultRepo, srv.DefaultBase, srv.DefaultTarget = defRepo, *baseRef, *target
+	srv.DefaultRepo, srv.DefaultBase, srv.DefaultTarget = o.repo, o.base, o.target
+	srv.PinEntries = o.pin
 	// 启动目录记下来，首页上当「当前目录」候选
 	srv.StartDir, _ = os.Getwd()
 
@@ -567,20 +457,12 @@ func runServe(args []string) {
 		fmt.Printf("缓存   %s（%s）\n", dir, store.HumanSize(store.DirSize(dir)))
 	}
 	fmt.Printf("版本   %s\n", currentBuild().label())
-	fmt.Printf("首页   http://%s/\n", *addr)
-	if defRepo != "" {
-		q := url.Values{}
-		q.Set("repo", defRepo)
-		if *baseRef != "" {
-			q.Set("base", *baseRef)
-		}
-		if *target != "" {
-			q.Set("target", *target)
-		}
-		fmt.Printf("打开   http://%s/?%s\n", *addr, q.Encode())
+	fmt.Printf("首页   http://%s/\n", o.addr)
+	if o.repo != "" {
+		fmt.Printf("打开   %s\n", pageURL(o))
 	}
 	fmt.Printf("停止   Ctrl-C\n")
-	if err := http.ListenAndServe(*addr, srv.Handler()); err != nil {
+	if err := http.ListenAndServe(o.addr, srv.Handler()); err != nil {
 		fatalf("启动服务失败: %v", err)
 	}
 }
@@ -589,8 +471,15 @@ func runServe(args []string) {
 //
 // 缓存里只有索引，删了下次重建，所以 clean 不做二次确认。
 func runCache(args []string) {
+	// 参数里带着要看帮助的词就不往下走了：cache -help、cache clean -help 都显示 cache 的详细帮助
+	for _, a := range args {
+		if isHelpWord(a) {
+			cacheCommand.help(os.Stdout)
+			return
+		}
+	}
 	if len(args) == 0 {
-		fatalf("用法: fathomctl cache list  |  fathomctl cache clean [--repo 路径 | --all]")
+		usageFail(cacheCommand, "cache 后面要写 list（看缓存）或 clean（删缓存）")
 	}
 	dir, err := store.CacheDir()
 	if err != nil {
@@ -617,33 +506,42 @@ func runCache(args []string) {
 					state = "   （目录已不存在）"
 				}
 			}
-			snaps := "无库"
+			// 一种语言一段：几份提交快照、几份工作区快照、是哪一版规则生成的
+			snaps := ""
 			for _, lang := range e.Langs {
-				commit, work := store.SnapshotsAt(filepath.Join(cacheDir, e.Key, lang+".db"), lang)
-				snaps = fmt.Sprintf("%s 提交%d 工作区%d  ", lang, commit, work)
+				stat := store.SnapshotsAt(filepath.Join(cacheDir, e.Key, lang+".db"))
+				part := fmt.Sprintf("%s 提交%d 工作区%d", lang, stat.Commit, stat.Worktree)
+				if len(stat.Rules) > 0 {
+					vers := make([]string, 0, len(stat.Rules))
+					for _, v := range stat.Rules {
+						vers = append(vers, fmt.Sprint(v))
+					}
+					part += " 规则" + strings.Join(vers, ",")
+				}
+				snaps += part + "  "
+			}
+			if snaps == "" {
+				snaps = "无库"
 			}
 			when := ""
 			if e.LastUsed > 0 {
 				when = ago(e.LastUsed)
 			}
-			fmt.Printf("  %-28s %7s   %-26s %-8s %s%s", name, store.HumanSize(e.Size), snaps, when, path, state)
+			fmt.Printf("  %-28s %7s   %-24s %-8s %s%s", name, store.HumanSize(e.Size), snaps, when, path, state)
 			fmt.Println()
 		}
 	case "clean":
-		fs := flag.NewFlagSet("cache clean", flag.ExitOnError)
-		repo := fs.String("repo", "", "只删这个仓库的缓存")
-		all := fs.Bool("all", false, "删掉全部缓存")
-		if err := fs.Parse(args[1:]); err != nil {
-			fatalf("%v", err)
-		}
+		fs := newFlagSet(cacheCleanCommand)
+		mustParse(cacheCleanCommand, fs, args[1:])
+		repo, all := flagStr(fs, "repo"), flagBool(fs, "all")
 		switch {
-		case *all:
+		case all:
 			if err := store.CleanAll(); err != nil {
 				fatalf("%v", err)
 			}
 			fmt.Printf("已删除全部缓存: %s\n", dir)
-		case *repo != "":
-			abs, err := filepath.Abs(*repo)
+		case repo != "":
+			abs, err := filepath.Abs(repo)
 			if err != nil {
 				fatalf("%v", err)
 			}
@@ -652,10 +550,10 @@ func runCache(args []string) {
 			}
 			fmt.Printf("已删除 %s 的缓存\n", abs)
 		default:
-			fatalf("指定 --repo <路径> 或 --all")
+			usageFail(cacheCommand, "cache clean 要说明删哪个仓库的缓存，或者用 -all 删全部")
 		}
 	default:
-		fatalf("未知的 cache 子命令: %s", args[0])
+		usageFail(cacheCommand, "cache 没有「%s」这个用法", args[0])
 	}
 }
 

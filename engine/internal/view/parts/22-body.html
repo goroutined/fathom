@@ -12,28 +12,40 @@
     <select id="baseSel" class="hdr-sel" title="基线：改动之前的版本"></select>
     <span class="cmp">到</span>
     <select id="targetSel" class="hdr-sel" title="目标：改动之后的版本"></select>
-    <span class="hdr-label">分层</span>
-    <select id="layerSel" class="hdr-sel" title="层号按什么数。默认「从基础往上数」；「从入口往下数」是拿来对照的试验规则，层名不套用">
-      <option value="">从基础往上数</option>
-      <option value="entry">从入口往下数</option>
-    </select>
+    <!-- 没提交的改动的三种比法：点哪一段就把两端设成那种。不是 git 仓库时不出（见 70-header.js） -->
+    <span id="uncommitted" class="seg" hidden>
+      <span class="seg-label">未提交</span><button type="button" class="seg-btn" data-umode="all" title="全部未提交：最近一次提交 → 工作区，add 过的和没 add 的都在里面">全部</button><button type="button" class="seg-btn" data-umode="staged" title="已暂存：最近一次提交 → 暂存区，也就是将要提交的内容">已暂存</button><button type="button" class="seg-btn" data-umode="unstaged" title="未暂存：暂存区 → 工作区，add 之后又改的，和还没 add 的新文件">未暂存</button><button type="button" class="ask-btn" data-manual="未提交的改动" aria-label="未提交的改动怎么比：打开使用说明" title="这三种分别比的是什么？点开说明">?</button>
+    </span>
     <input id="inlineInput" class="inline-input" style="display:none">
+    <span class="hdr-tail">
     <span id="cacheInfo" class="cache"></span>
+    <!-- 常驻的说明书入口：所有页面都在，点开说明书停在第一个标签（data-manual 留空就是第一个）。挨着最右边，不随内容变。
+         id 是按钮还叫「规则」的时候起的，走查脚本按它找这个按钮，就没改 -->
+    <button id="rulesBtn" class="hdr-btn hdr-rules" type="button" data-manual="" title="地图上的名词、依赖怎么来的、拆模块和排层的规则、怎么操作。点开看"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3 3.5h10M3 8h10M3 12.5h10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>说明</button>
+    </span>
   </div>
   <div class="summary-row">
     <nav id="crumb" class="crumb" aria-label="面包屑"></nav>
     <div class="summary" id="summary"></div>
     <div id="help">
+      <!-- 图例。哪一条在哪一页显示由 render() 决定：架构图上画的是模块、没有「新增」这种画法；
+           「线越粗」只在模块视图用汇总线时才成立；长线和来源线只在架构图上画 -->
       <div id="legend">
-        <span><i></i>包</span>
+        <span><i class="node"></i><span id="legendNodeName">包</span></span>
+        <span id="legendEntry" hidden title="程序从这里开始跑。入口不固定在第 0 层：被别的模块用到的入口按普通规则排，看这个标记认它"><i class="entry-box"></i>入口</span>
+        <span id="legendLibEntry" hidden title="库对外的入口：也是根，从它走得到的模块才算连着。虚线边的是它"><i class="entry-box lib"></i>库入口</span>
         <span><i class="changed"></i>有变更</span>
-        <span title="这次新建的包，或者这次开始引用的外部依赖"><i class="new"></i>新增</span>
+        <span id="legendNew" title="这次新建的包，或者这次开始引用的外部依赖"><i class="new"></i>新增</span>
         <span>箭头 = 依赖方向</span>
         <span id="legendThick" hidden>线越粗 = 涉及的包越多</span>
-        <span id="legendFar" hidden><i class="far-line"></i>跨 3 层以上的依赖，选中模块才亮</span>
-        <span id="legendPin" hidden><svg class="pin-mark" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="5" cy="5" r="3.5"></circle><path class="shaft" d="M6.4 6.4 L9.6 9.6"></path><path class="needle" d="M9 9 L14 14"></path></svg>自定义分组 · 点线是它的包的来源</span>
+        <span id="legendFar" hidden><i class="far-line"></i>跨 3 层以上的依赖<button type="button" class="ask-btn" data-manual="长线" aria-label="长线是什么：打开使用说明" title="这是什么？点开说明">?</button></span>
+        <span id="legendPin" hidden><svg class="pin-mark" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="5" cy="5" r="3.5"></circle><path class="shaft" d="M6.4 6.4 L9.6 9.6"></path><path class="needle" d="M9 9 L14 14"></path></svg><span id="legendPinText">自定义分组</span></span>
+        <span id="legendLost" hidden><i class="lost-box"></i>未连到入口</span>
+        <span id="legendCycle" hidden><i class="cycle-box"></i>循环模块</span>
+        <span id="legendType" hidden><i class="type-line"></i>仅类型的依赖</span>
       </div>
-      <div id="hint"></div>
+      <!-- 操作说明一行；最右边是说明书的问号。这一行右对齐、放不下时从左边裁，问号永远在最边上看得见 -->
+      <div id="hint"><span id="hintText"></span><span class="hint-ask">怎么分层<button type="button" class="ask-btn" data-manual="规则" aria-label="怎么拆模块、怎么排层：打开使用说明" title="模块怎么拆、层怎么排，分三步。点开说明">?</button></span></div>
     </div>
   </div>
 </header>
@@ -63,5 +75,19 @@
     <div class="empty" id="panelBody">点击一个包查看详情</div>
   </aside>
 </main>
+
+<!-- 说明书：页面上各处的问号（data-manual）都指向它，按标签定位。标签和正文在 75-manual.js 里 -->
+<div id="manual" class="manual" hidden>
+  <div class="manual-mask"></div>
+  <div class="manual-card" role="dialog" aria-modal="true" aria-labelledby="manualTitle">
+    <div class="manual-head">
+      <h2 id="manualTitle">使用说明</h2>
+      <button type="button" class="manual-x" aria-label="关闭使用说明" title="关闭（Esc）">×</button>
+    </div>
+    <div class="manual-tabs" role="tablist" aria-label="话题"></div>
+    <div class="manual-body"></div>
+    <div class="manual-foot"><button type="button" class="manual-ok">知道了</button></div>
+  </div>
+</div>
 
 <script type="application/json" id="fathom-data">__DATA__</script>

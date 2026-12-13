@@ -9,6 +9,8 @@
   .focus-ghead-svg { fill: #e9eff7; pointer-events: none; }
   .focus-gname-svg { font-size: 13.5px; font-weight: 700; fill: #1c1c1a; font-family: ui-monospace, monospace; }
   .focus-gcount-svg { font-size: 12.5px; fill: #4a5568; }
+  /* 中间这一列分成两块（没有组内依赖的包 / 有依赖的包）时的分割线：虚线，和框的实线边框区分开 */
+  .focus-split-svg { stroke: #b9c6d6; stroke-width: 1; stroke-dasharray: 4 4; pointer-events: none; }
   .focus-item-svg {
     font-size: 12.5px; fill: #6b7280;
     font-family: ui-monospace, monospace;
@@ -36,10 +38,6 @@
   /* 和当前模块没有依赖的包：整行更淡，悬停时恢复；它们上面没有线 */
   .focus-group-svg .far { opacity: .45; }
   .focus-group-svg .far:hover { opacity: 1; }
-  /* 中间这一列按层分开：级与级之间一道淡虚线 */
-  .focus-sep-svg { stroke: #dbe2ea; stroke-dasharray: 3 3; }
-  /* 级别之间的汇总线（选中的是整个模块时） */
-  .dep-svg.intra-sum { stroke: #4a7fb5; opacity: 1; fill: none; stroke-linejoin: round; }
   .focus-gap-svg { font-size: 12px; fill: var(--muted); font-family: -apple-system, "PingFang SC", system-ui, sans-serif; }
   /* 框底的开关：展开或收起无关的包 */
   .focus-more-svg { font-size: 12.5px; fill: #2c5f94; cursor: pointer; pointer-events: all; font-family: ui-monospace, monospace; }
@@ -67,9 +65,25 @@
   .dep-svg.on { stroke: #4a7fb5; stroke-width: 1.8; opacity: 1; }
   /* 悬停在亮着的线上：加粗描深，和其它亮着的线区分 */
   .dep-svg.on.hover { stroke: #2c5f94; stroke-width: 3.4; }
+  /* 目录树（选中的是整个模块时）：中间一列每个包只连它的主依赖一条，比点亮的线细一点、淡一点，当结构看。
+     和 .dep-svg.on 同一个权重，要排在它后面才盖得住 */
+  .dep-svg.intra-tree { stroke-width: 1.5; opacity: .85; fill: none; stroke-linejoin: round; }
   /* 模块之间的汇总线：选中的是整个模块时用它代替包级别的线，粗细按条数（宽度写在每条线上） */
   .dep-svg.modlink { stroke: #4a7fb5; opacity: .8; }
   .dep-svg.modlink.hover { stroke: #2c5f94; }
+  /* 选中整个模块时把包级别的线全画出来（MODULE_PKG_LINES）：默认比点选时细、淡，叠在一起的地方自然更深，看得出走势又不糊成一片。
+     要排在 .dep-svg.on 后面才盖得住 */
+  .dep-svg.quiet { stroke-width: 1.1; opacity: .42; }
+  /* 鼠标放到哪个上下游的框上，那个框的线提亮到点选时的程度，其余的再压暗一些。
+     放到包行上（图上的、两侧框里的、右栏的）只提亮这个包的线，其余的同样压暗；
+     中间那一列的组内线跟着这个包的提亮，别的组内线也压暗 */
+  .dep-svg.quiet.lit { stroke-width: 1.8; opacity: 1; }
+  .spot .dep-svg.quiet:not(.lit) { opacity: .16; }
+  .spot .dep-svg.intra-tree:not(.hover) { opacity: .3; }
+  .dep-svg.quiet.hover { stroke: #2c5f94; stroke-width: 2.6; opacity: 1; }
+  /* 这个状态下接点（小圆点加一小截）先藏着：几乎每一行都有线连着，全亮着分不出谁是谁。放到框上时跟着那个框的线一起亮 */
+  .quiet-links .focus-join-svg { opacity: 0; }
+  .quiet-links .focus-join-svg.lit { opacity: 1; }
   .focus-group-svg.hover .focus-ghead-svg { fill: #d5e3f3; }
   .badge.new { color: #2c5f94; background: #eef4fb; border-color: #c3d6ea; }
 

@@ -153,24 +153,21 @@ type FileChange struct {
 }
 
 // Changes 列出 base 和 target 之间改过的文件，按路径排序。
-// target 为空表示和当前工作区比。
+// target 为空表示和当前工作区比。base、target 都可以写 git.IndexRef，表示暂存区（见 diffSides）。
 //
 // 工作区模式下未跟踪的新文件也算进来：git diff 不显示它们，
-// 但对 review 来说，新文件恰恰是最需要看的。
+// 但对 review 来说，新文件恰恰是最需要看的。暂存区里没有没 add 的新文件，所以到暂存区为止的对比不带它们。
 func Changes(root, base, target string) ([]FileChange, error) {
-	if base == "" {
-		base = "HEAD"
-	}
-	refs := []string{base}
-	if target != "" {
-		refs = append(refs, target)
+	s, ok := diffSides(root, base, target)
+	if !ok {
+		return nil, nil
 	}
 
-	statusOut, err := gitOut(root, append([]string{"diff", "--name-status", "--no-renames", "-z"}, append(refs, "--")...)...)
+	statusOut, err := gitOut(root, s.diffArgs("--name-status")...)
 	if err != nil {
 		return nil, err
 	}
-	numOut, err := gitOut(root, append([]string{"diff", "--numstat", "--no-renames", "-z"}, append(refs, "--")...)...)
+	numOut, err := gitOut(root, s.diffArgs("--numstat")...)
 	if err != nil {
 		return nil, err
 	}
@@ -200,7 +197,7 @@ func Changes(root, base, target string) ([]FileChange, error) {
 		byPath[c.Path] = c
 	}
 
-	if target == "" {
+	if s.toWorktree {
 		untracked, err := gitOut(root, "ls-files", "--others", "--exclude-standard", "-z")
 		if err != nil {
 			return nil, err
@@ -226,19 +223,17 @@ func Changes(root, base, target string) ([]FileChange, error) {
 }
 
 // Diff 返回 path 在 base 和 target 之间的 unified diff。target 为空表示和工作区比。
+// base、target 都可以写 git.IndexRef，表示暂存区（见 diffSides）。
 //
 // 上下文给 5 行而不是默认的 3 行：从符号跳过来时，多两行更容易看到函数签名。
 func Diff(root, base, target, path string) (string, error) {
-	if base == "" {
-		base = "HEAD"
+	s, ok := diffSides(root, base, target)
+	if !ok {
+		return "", nil
 	}
-	args := []string{"diff", "--no-color", "--no-ext-diff", "--unified=5"}
-	// 顺序是「从 base 到 target」：先写 base，再写 target。
-	if target != "" {
-		args = append(args, base, target)
-	} else {
-		args = append(args, base)
-	}
+	// 引用的顺序是「从 base 到 target」，diffSides 已经排好
+	args := append([]string{"diff", "--no-color", "--no-ext-diff", "--unified=5"}, s.flags...)
+	args = append(args, s.refs...)
 	out, err := gitDiffOut(root, append(args, "--", path)...)
 	if err != nil {
 		return "", err
@@ -256,11 +251,14 @@ func Diff(root, base, target, path string) (string, error) {
 	return string(out), err
 }
 
-// Show 返回文件在 ref 时的内容。ref 为空当作 HEAD。
+// Show 返回文件在 ref 时的内容。ref 为空当作 HEAD；写成 git.IndexRef 是暂存区里的版本（git show :路径）。
 // 用来读「删除的符号」所在的旧版本文件。
 func Show(root, ref, path string) ([]byte, error) {
 	if ref == "" {
 		ref = "HEAD"
+	}
+	if IsStaging(root, ref) {
+		return gitOut(root, "show", ":"+path)
 	}
 	return gitOut(root, "show", ref+":"+path)
 }
@@ -290,16 +288,39 @@ func splitZ(b []byte) []string {
 	return out
 }
 
+// UnknownRefError 是「这个名字在仓库里指不到任何提交」：分支、tag、提交名写错了。
+// 单独成一个类型，调用方要用 errors.As 认它，不用去猜 git 的原话。
+type UnknownRefError struct{ Ref string }
+
+func (e *UnknownRefError) Error() string {
+	return "没有叫 " + e.Ref + " 的提交、分支或标签"
+}
+
 // Resolve 把 ref 解析成 commit hash。支持分支名、tag、HEAD~1 这类写法。
+//
+// 名字不存在时返回 *UnknownRefError，不带 git 的原话：
+// 同一件事各个版本的 git 说法不一样（Not a valid object name、Needed a single revision），
+// 调用方没法靠原话认出来。git 的原话只留给别的毛病，比如这个目录根本不是 git 仓库。
 func Resolve(root, ref string) (string, error) {
 	if ref == "" {
 		ref = "HEAD"
 	}
 	out, err := gitOut(root, "rev-parse", "--verify", ref+"^{commit}")
 	if err != nil {
+		if refMissing(root, ref) {
+			return "", &UnknownRefError{Ref: ref}
+		}
 		return "", fmt.Errorf("解析 ref %q 失败: %w", ref, err)
 	}
 	return strings.TrimSpace(string(out)), nil
+}
+
+// refMissing 报告一个名字在仓库里是不是指不到一个提交。只看退出码，不看 git 说了什么：
+// 带 --quiet 时名字不存在是一条提示都不打、直接退出 1；别的毛病（不是 git 仓库）退出码是 128。
+func refMissing(root, ref string) bool {
+	cmd := exec.Command("git", "-C", root, "rev-parse", "--verify", "--quiet", ref+"^{commit}")
+	var ee *exec.ExitError
+	return errors.As(cmd.Run(), &ee) && ee.ExitCode() == 1
 }
 
 // Checkout 在临时 worktree 里检出 ref，返回目录和清理函数。
@@ -335,6 +356,7 @@ func Checkout(root, ref string) (dir string, cleanup func(), err error) {
 //
 // 预判 PR 时基线应该是它而不是 base 分支的 tip：base 在分叉后自己也会往前走，
 // 直接拿两个 tip 比，会把 base 后来的改动算成本分支「删掉的」。
+// 求不出来时先把两头的名字各解析一遍：名字不存在就照 Resolve 的说法报，不带 git 的原话。
 func MergeBase(root, a, b string) (string, error) {
 	if a == "" {
 		a = "HEAD"
@@ -344,6 +366,11 @@ func MergeBase(root, a, b string) (string, error) {
 	}
 	out, err := gitOut(root, "merge-base", a, b)
 	if err != nil {
+		for _, ref := range []string{a, b} {
+			if _, err := Resolve(root, ref); err != nil {
+				return "", err
+			}
+		}
 		return "", fmt.Errorf("求 %s 和 %s 的分叉点失败: %w", a, b, err)
 	}
 	return strings.TrimSpace(string(out)), nil

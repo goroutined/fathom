@@ -25,10 +25,12 @@ import (
 )
 
 // 快照类型。commit 是某个提交的完整图，长期保留；worktree 是工作区的图，
-// 用内容指纹当键，文件一变就失效。
+// 用内容指纹当键，文件一变就失效；staged 是暂存区（git add 过、还没提交的内容）的图，
+// 存法同工作区，单算一类，免得把工作区的快照从保留数里挤出去。
 const (
 	KindCommit   = "commit"
 	KindWorktree = "worktree"
+	KindStaged   = "staged"
 )
 
 const schemaSQL = `
@@ -36,12 +38,15 @@ CREATE TABLE IF NOT EXISTS snapshots (
   id         INTEGER PRIMARY KEY,
   kind       TEXT    NOT NULL,
   key        TEXT    NOT NULL,
+  rules      INTEGER NOT NULL DEFAULT 0,   -- 生成这份快照时插件的规则版本
+  entries    TEXT    NOT NULL DEFAULT '',   -- 插件声明的入口包，JSON 数组，顺序照插件的；架构分层靠它
+  lib_entries TEXT   NOT NULL DEFAULT '',   -- 插件声明的库入口包（Graph.LibEntries），存法同上
   created_at INTEGER NOT NULL,
   node_count INTEGER NOT NULL,
   edge_count INTEGER NOT NULL,
   root       TEXT    NOT NULL DEFAULT '',
   module     TEXT    NOT NULL DEFAULT '',
-  UNIQUE(kind, key)
+  UNIQUE(kind, key, rules)
 );
 
 CREATE TABLE IF NOT EXISTS nodes (
@@ -67,8 +72,9 @@ CREATE TABLE IF NOT EXISTS edges (
   from_id     TEXT    NOT NULL,
   to_id       TEXT    NOT NULL,
   kind        TEXT    NOT NULL,
+  type_only   INTEGER NOT NULL DEFAULT 0,   -- 只为类型的导入，见 schema.Edge 的 TypeOnly
   count       INTEGER NOT NULL,
-  PRIMARY KEY (snapshot_id, from_id, to_id, kind)
+  PRIMARY KEY (snapshot_id, from_id, to_id, kind, type_only)
 );
 
 CREATE INDEX IF NOT EXISTS idx_nodes_pkg   ON nodes(snapshot_id, pkg);
@@ -78,12 +84,19 @@ CREATE INDEX IF NOT EXISTS idx_edges_to    ON edges(snapshot_id, to_id);
 
 // schemaVersion 是表结构版本。版本不符就整库重建——缓存本来就是可丢弃的，
 // 为它写迁移脚本不值得。
-const schemaVersion = 3
+// 4：快照记下生成它的插件规则版本。
+// 5：同一对节点之间，值导入边和仅类型导入边各占一行，边的唯一键带上 type_only。
+// 6：快照记下插件声明的入口包（Graph.Entries）。
+// 7：快照记下插件声明的库入口包（Graph.LibEntries）。
+const schemaVersion = 7
 
 // Store 是一个仓库一种语言的快照库。
 type Store struct {
 	db   *sql.DB
 	lang string
+	// rules 是插件当前的规则版本。存进来的快照都记着它，读的时候也只认它：
+	// 插件改了规则，旧快照自然读不到，不需要谁来清缓存。
+	rules int
 }
 
 // CacheDir 返回所有缓存的根目录。FATHOM_CACHE_DIR 可以改位置，
@@ -100,13 +113,20 @@ func CacheDir() (string, error) {
 	return filepath.Join(base, "fathom"), nil
 }
 
-// Open 打开（必要时创建）root 对应的 lang 库。
-func Open(root, lang string) (*Store, error) {
+// Open 打开（必要时创建）root 对应的 lang 库。rules 是插件当前的规则版本，
+// 之后存在这个库里的快照都记着它，Load 也只读这个版本下生成的。
+func Open(root, lang string, rules int) (*Store, error) {
 	p, err := dbPath(root, lang)
 	if err != nil {
 		return nil, err
 	}
-	return openPath(p, lang)
+	s, err := openPath(p, lang)
+	if err != nil {
+		return nil, err
+	}
+	s.rules = rules
+	s.pruneOlder()
+	return s, nil
 }
 
 // RepoDir 是一个仓库在缓存里的目录：把绝对路径散列成目录名，
@@ -177,6 +197,19 @@ func openPath(p, lang string) (*Store, error) {
 	return &Store{db: db, lang: lang}, nil
 }
 
+// pruneOlder 删掉比当前规则版本旧的快照。它们不会再被读到，留着只占地方。
+// 比当前新的不动：那可能是更新版本的服务写进同一个库的。
+//
+// 先查再删：绝大多数时候没有可删的，不去抢写锁，命中缓存的路就还是只读的。
+// 删失败也不影响正确性——旧快照本来就读不到，下次打开再删。
+func (s *Store) pruneOlder() {
+	var stale bool
+	if err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM snapshots WHERE rules < ?)`, s.rules).Scan(&stale); err != nil || !stale {
+		return
+	}
+	_, _ = s.db.Exec(`DELETE FROM snapshots WHERE rules < ?`, s.rules)
+}
+
 // Close 关闭库。
 func (s *Store) Close() error { return s.db.Close() }
 
@@ -189,10 +222,10 @@ func (s *Store) Path() string {
 	return p
 }
 
-// Load 按 (kind, key) 取快照。不存在时返回 (nil, false, nil)，不当作错误。
+// Load 按 (kind, key) 取当前规则版本下的快照。不存在时返回 (nil, false, nil)，不当作错误。
 func (s *Store) Load(kind, key string) (*schema.Graph, bool, error) {
 	var id int64
-	err := s.db.QueryRow(`SELECT id FROM snapshots WHERE kind=? AND key=?`, kind, key).Scan(&id)
+	err := s.db.QueryRow(`SELECT id FROM snapshots WHERE kind=? AND key=? AND rules=?`, kind, key, s.rules).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, false, nil
 	}
@@ -200,11 +233,18 @@ func (s *Store) Load(kind, key string) (*schema.Graph, bool, error) {
 		return nil, false, fmt.Errorf("查快照失败: %w", err)
 	}
 
-	var root, module string
-	if err := s.db.QueryRow(`SELECT root,module FROM snapshots WHERE id=?`, id).Scan(&root, &module); err != nil {
+	var root, module, entries, libEntries string
+	if err := s.db.QueryRow(`SELECT root,module,entries,lib_entries FROM snapshots WHERE id=?`, id).Scan(&root, &module, &entries, &libEntries); err != nil {
 		return nil, false, fmt.Errorf("读快照元信息失败: %w", err)
 	}
 	g := &schema.Graph{Lang: s.lang, Root: root, Module: module}
+	// 没有入口包时存的是空串，读出来就是不填：分层照旧退回「没人导入的算入口」
+	if err := decodeList(entries, &g.Entries, "入口包"); err != nil {
+		return nil, false, err
+	}
+	if err := decodeList(libEntries, &g.LibEntries, "库入口包"); err != nil {
+		return nil, false, err
+	}
 
 	rows, err := s.db.Query(`SELECT id,kind,name,pkg,file,offset,line,col,external,exported,recv,attrs,grp
 		FROM nodes WHERE snapshot_id=?`, id)
@@ -243,16 +283,20 @@ func (s *Store) Load(kind, key string) (*schema.Graph, bool, error) {
 		return nil, false, fmt.Errorf("遍历节点失败: %w", err)
 	}
 
-	rows, err = s.db.Query(`SELECT from_id,to_id,kind,count FROM edges WHERE snapshot_id=?`, id)
+	rows, err = s.db.Query(`SELECT from_id,to_id,kind,count,type_only FROM edges WHERE snapshot_id=?`, id)
 	if err != nil {
 		return nil, false, fmt.Errorf("读边失败: %w", err)
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var e schema.Edge
-		if err := rows.Scan(&e.From, &e.To, &e.Kind, &e.Count); err != nil {
+		var (
+			e   schema.Edge
+			typ int
+		)
+		if err := rows.Scan(&e.From, &e.To, &e.Kind, &e.Count, &typ); err != nil {
 			return nil, false, fmt.Errorf("解码边失败: %w", err)
 		}
+		e.TypeOnly = typ != 0
 		g.Edges = append(g.Edges, e)
 	}
 	if err := rows.Err(); err != nil {
@@ -260,7 +304,8 @@ func (s *Store) Load(kind, key string) (*schema.Graph, bool, error) {
 	}
 
 	// SQLite 不保证返回顺序。这里排一次，保证同一个快照每次加载出来字节一致，
-	// 后面做图 diff 时不用再操心顺序。
+	// 后面做图 diff 时不用再操心顺序。同一对节点的值边排在仅类型的边前面，和插件产出的顺序一致；
+	// 没有仅类型的边时，这个键不起作用，顺序和以前一模一样。
 	sortGraph(g)
 	return g, true, nil
 }
@@ -274,11 +319,14 @@ func sortGraph(g *schema.Graph) {
 		if g.Edges[i].To != g.Edges[j].To {
 			return g.Edges[i].To < g.Edges[j].To
 		}
-		return g.Edges[i].Kind < g.Edges[j].Kind
+		if g.Edges[i].Kind != g.Edges[j].Kind {
+			return g.Edges[i].Kind < g.Edges[j].Kind
+		}
+		return !g.Edges[i].TypeOnly && g.Edges[j].TypeOnly
 	})
 }
 
-// Save 写入快照。同一个 (kind, key) 已存在时整份替换。
+// Save 写入快照。同一个 (kind, key) 在当前规则版本下已存在时整份替换。
 func (s *Store) Save(kind, key string, g *schema.Graph) error {
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -287,11 +335,19 @@ func (s *Store) Save(kind, key string, g *schema.Graph) error {
 	defer tx.Rollback()
 
 	// 先删旧的，级联把节点和边一起带走
-	if _, err := tx.Exec(`DELETE FROM snapshots WHERE kind=? AND key=?`, kind, key); err != nil {
+	if _, err := tx.Exec(`DELETE FROM snapshots WHERE kind=? AND key=? AND rules=?`, kind, key, s.rules); err != nil {
 		return fmt.Errorf("清理旧快照失败: %w", err)
 	}
-	res, err := tx.Exec(`INSERT INTO snapshots(kind,key,created_at,node_count,edge_count,root,module)
-		VALUES(?,?,?,?,?,?,?)`, kind, key, time.Now().Unix(), len(g.Nodes), len(g.Edges), g.Root, g.Module)
+	entries, err := listJSON(g.Entries)
+	if err != nil {
+		return err
+	}
+	libEntries, err := listJSON(g.LibEntries)
+	if err != nil {
+		return err
+	}
+	res, err := tx.Exec(`INSERT INTO snapshots(kind,key,rules,created_at,node_count,edge_count,root,module,entries,lib_entries)
+		VALUES(?,?,?,?,?,?,?,?,?,?)`, kind, key, s.rules, time.Now().Unix(), len(g.Nodes), len(g.Edges), g.Root, g.Module, entries, libEntries)
 	if err != nil {
 		return fmt.Errorf("写快照元信息失败: %w", err)
 	}
@@ -350,16 +406,16 @@ func insertNodes(tx *sql.Tx, snapshotID int64, nodes []schema.Node) error {
 }
 
 func insertEdges(tx *sql.Tx, snapshotID int64, edges []schema.Edge) error {
-	stmt, err := tx.Prepare(`INSERT INTO edges(snapshot_id,from_id,to_id,kind,count)
-		VALUES(?,?,?,?,?)`)
+	stmt, err := tx.Prepare(`INSERT INTO edges(snapshot_id,from_id,to_id,kind,type_only,count)
+		VALUES(?,?,?,?,?,?)`)
 	if err != nil {
 		return fmt.Errorf("准备边语句失败: %w", err)
 	}
 	defer stmt.Close()
 
 	for _, e := range edges {
-		if _, err := stmt.Exec(snapshotID, e.From, e.To, e.Kind, e.Count); err != nil {
-			return fmt.Errorf("写边 %s -> %s 失败: %w", e.From, e.To, err)
+		if _, err := stmt.Exec(snapshotID, e.From, e.To, e.Kind, boolInt(e.TypeOnly), e.Count); err != nil {
+			return fmt.Errorf("写边 %s -> %s（仅类型=%v）失败: %w", e.From, e.To, e.TypeOnly, err)
 		}
 	}
 	return nil
@@ -368,11 +424,11 @@ func insertEdges(tx *sql.Tx, snapshotID int64, edges []schema.Edge) error {
 // Keep 每种类型只保留最近 n 个快照，其余删除。
 func (s *Store) Keep(n int) error { return s.KeepN(n, n) }
 
-// KeepN 提交快照保留最近 commitN 个，工作区快照保留最近 workN 个。
+// KeepN 提交快照保留最近 commitN 个，工作区快照和暂存区快照各保留最近 workN 个。
 // 提交快照是各个基线，切来切去都会用到，留多一点；
-// 工作区快照只对当前指纹有意义，留一两份够回退。
+// 工作区快照只对当前指纹有意义，留一两份够回退；暂存区同理，每 git add 一次就是新的一份。
 func (s *Store) KeepN(commitN, workN int) error {
-	for kind, n := range map[string]int{KindCommit: commitN, KindWorktree: workN} {
+	for kind, n := range map[string]int{KindCommit: commitN, KindWorktree: workN, KindStaged: workN} {
 		_, err := s.db.Exec(`DELETE FROM snapshots WHERE kind=? AND id NOT IN (
 			SELECT id FROM snapshots WHERE kind=? ORDER BY created_at DESC, id DESC LIMIT ?
 		)`, kind, kind, n)
@@ -395,6 +451,30 @@ func boolInt(b bool) int {
 		return 1
 	}
 	return 0
+}
+
+// listJSON 把一组包 ID（入口包、库入口包）编成一列。顺序原样保留，读出来要和写进去之前逐项相等；
+// 没有内容时存空串，读回来就是不填，和没有这一列时一样。
+func listJSON(list []string) (string, error) {
+	if len(list) == 0 {
+		return "", nil
+	}
+	b, err := json.Marshal(list)
+	if err != nil {
+		return "", fmt.Errorf("编码入口包失败: %w", err)
+	}
+	return string(b), nil
+}
+
+// decodeList 是 listJSON 的反面：空串表示没有，不往 dst 里写。
+func decodeList(col string, dst *[]string, what string) error {
+	if col == "" {
+		return nil
+	}
+	if err := json.Unmarshal([]byte(col), dst); err != nil {
+		return fmt.Errorf("解码%s失败: %w", what, err)
+	}
+	return nil
 }
 
 func sha256Hex(s string) string {

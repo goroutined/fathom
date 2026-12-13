@@ -18,6 +18,11 @@
   }
   .grp-svg rect { fill: #f4f6f9; stroke: #b7c2cf; stroke-width: 1; }
   .grp-svg.changed rect { fill: var(--changed); stroke: var(--changed-line); stroke-width: 1.4; }
+  /* 未连到入口的模块：不占层，单独一块放在最上面（见 renderArch）。颜色和普通模块一样是灰的，边是虚线，样子参照「孤岛包」 */
+  .grp-svg.lost rect { stroke-dasharray: 6 4; stroke-width: 1.2; }
+  .grp-svg.lost.changed rect { stroke-dasharray: 6 4; }
+  /* 循环模块：红色虚线边框，红色用的是「违规」那一种（--cycle）；有变更时底色仍是橙的，边框还是红虚线 */
+  .grp-svg.cycle rect { stroke: var(--cycle); stroke-dasharray: 5 3; stroke-width: 1.4; }
   .grp-svg:hover rect { stroke: #4a7fb5; stroke-width: 1.8; }
   .grp-svg.dim { opacity: .16; }
   .grp-name-svg {
@@ -25,6 +30,11 @@
     font-family: ui-monospace, "SF Mono", Menlo, monospace;
   }
   .grp-sub-svg { font-size: 10px; fill: var(--muted); pointer-events: none; }
+  /* 含入口包的模块：第二行靠右一个「入口」标记，只描边不填色、小字。一眼认得出，又不抢名字 */
+  .entry-tag-svg { fill: none; stroke: #8a97a6; stroke-width: 1; pointer-events: none; }
+  /* 库入口的标记：样子同上，边是虚线 */
+  .entry-tag-svg.lib { stroke-dasharray: 3 2; }
+  .entry-tag-text-svg { font-size: 10px; fill: #4a5568; pointer-events: none; }
   .grp-svg.changed .grp-sub-svg { fill: #9a5b17; }
   /* 边默认是很淡的灰蓝，和模块框的边差不多淡，模块框靠底色和名字站出来；三档：默认、选中（hot）、变暗（dim） */
   .dep-svg { fill: none; stroke: #d2dde6; stroke-width: 1.2; opacity: .7; }
@@ -34,7 +44,26 @@
   /* 跨了 3 层以上的长线：默认很淡，选中它连着的模块时亮成和别的线一样 */
   .dep-svg.far-svg { opacity: .14; }
   .dep-svg.far-svg.hot { opacity: 1; }
+  /* 全是仅类型依赖的边（import type 这种，编译后不存在）：细虚线，很淡；选中时亮起来，但仍是虚线，和真正的依赖分得开 */
+  .dep-svg.typeonly { stroke-dasharray: 4 4; opacity: .35; }
+  .dep-svg.typeonly.hot { opacity: 1; }
+  /* 连着「未连到入口」模块的线：画得很淡，不抢主线；选中它连着的模块时亮起来。
+     写在「仅类型」的后面：一条线两样都是时，按更淡的这个画 */
+  .dep-svg.lost-svg { opacity: .16; }
+  .dep-svg.lost-svg.hot { opacity: 1; }
+  /* 同一层里两个模块之间的线（走线见 sameLane）：它和「往下指」的线共用两层之间的那道空隙，会交叉，
+     所以比普通线细、颜色更淡，但不虚线（虚线留给仅类型的和违规的）。鼠标放上去、选中它连着的模块时亮成和别的线一样。
+     违规和互引的线不走这套淡的：它们还是红色那一种，只是走线换成了同一层的走法。
+     平时那条不写透明度，选中别的模块时它才好按下面「变暗」那条暗下去；变暗了的线，鼠标放上去也不亮 */
+  .dep-svg.same:not(.bad):not(.mutual) { stroke: #dde5ec; stroke-width: 1; }
+  .dep-svg.same:not(.bad):not(.mutual):not(.dim):hover { stroke: #4a7fb5; opacity: 1; }
+  .dep-svg.same:not(.bad):not(.mutual).hot { stroke: #4a7fb5; opacity: 1; }
   .dep-svg.dim { opacity: .1; }
+  /* 「未连到入口」那一块的小标题，字和层名一样 */
+  .lost-title-svg {
+    font-size: 11px; fill: var(--muted);
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  }
   .note { font-size: 14px; color: var(--muted); margin-top: 8px; line-height: 1.6; }
   .grp-svg.sel rect { fill: #d6e6f7; stroke: #2c5f94; stroke-width: 2.6; }
   .grp-svg.sel .grp-name-svg { fill: #14395e; }
@@ -54,6 +83,14 @@
   .loose-svg.sel rect { fill: #d6e6f7; stroke: #2c5f94; stroke-width: 2.6; }
   .loose-svg.sel .grp-name-svg { fill: #14395e; }
   .loose-svg.sel .grp-sub-svg { fill: #3d6b96; }
+  /* 孤岛包：最上面一行、「仓库文件」右边的虚线框（见 drawIsland）。形状照「仓库文件」，颜色用模块框的灰：
+     橙色在这张图上表示「有变更」，孤岛包不一定改过。选中时和模块框一个规矩：蓝底、加粗、左边一道蓝条 */
+  .island-svg { cursor: pointer; }
+  .island-svg > rect:first-child { fill: #f4f6f9; stroke: #b7c2cf; stroke-width: 1.2; stroke-dasharray: 6 4; }
+  .island-svg:hover > rect:first-child { stroke: #4a7fb5; stroke-width: 1.8; }
+  .island-svg.sel > rect:first-child { fill: #d6e6f7; stroke: #2c5f94; stroke-width: 2.6; }
+  .island-svg.sel .grp-name-svg { fill: #14395e; }
+  .island-svg.sel .grp-sub-svg { fill: #3d6b96; }
   /* 图钉：自定义分组的标记，钉在框的左上角。绿色是图上唯一的一处绿：选中的线和框是蓝的，变更是橙的，
      互引是红的，来源线也要用这个绿，蓝色和紫色放在一起分不清 */
   .pin-svg circle, .pin-mark circle { fill: var(--pin); stroke: #fff; stroke-width: 1; }

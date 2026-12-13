@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -195,7 +194,7 @@ func upgrade(w io.Writer, cur selfBuild, checkOnly bool) error {
 	} else {
 		fmt.Fprintln(w, "索引缓存已清空：旧版本的索引可能和新版本对不上，下次打开各仓库时重建，各需一两秒")
 	}
-	fmt.Fprintln(w, "注意   已经在运行的服务还是旧版本，结束它再重新启动")
+	fmt.Fprintf(w, "注意   已经在运行的服务还是旧版本；换成新版本：%s start -restart\n", prog)
 	return nil
 }
 
@@ -220,15 +219,21 @@ func (b selfBuild) label() string {
 	}
 	switch {
 	case head != "" && tail != "":
-		return "源码构建（" + head + "；" + tail + "）"
+		return sourceBuildLabel + "（" + head + "；" + tail + "）"
 	case head != "":
-		return "源码构建（" + head + "）"
+		return sourceBuildLabel + "（" + head + "）"
 	case tail != "":
-		return "源码构建（" + tail + "）"
+		return sourceBuildLabel + "（" + tail + "）"
 	default:
-		return "源码构建"
+		return sourceBuildLabel
 	}
 }
+
+// sourceBuildLabel 是源码构建的程序报版本时用的开头。端口上跑的服务报的版本以它开头，
+// 就是源码构建的：可能是在这个仓库里用 go run 或者 go build 起的开发版，换掉之前要先确认。
+const sourceBuildLabel = "源码构建"
+
+func sourceBuild(label string) bool { return strings.HasPrefix(label, sourceBuildLabel) }
 
 // commitTime 把提交时间写成括号里的一段话；拿不到时间就什么都不写。
 func commitTime(t time.Time) string {
@@ -299,14 +304,17 @@ func runVersion() {
 	}
 }
 
+// runVersionArgs 是 version 命令的入口：它没有参数，带上 -help 时显示它的帮助。
+func runVersionArgs(args []string) {
+	mustParse(versionCommand, newFlagSet(versionCommand), args)
+	runVersion()
+}
+
 // runUpgrade 更新到最新版本。已经是最新的话，只花一次查询的时间。
 func runUpgrade(args []string) {
-	fs := flag.NewFlagSet("upgrade", flag.ExitOnError)
-	check := fs.Bool("check", false, "只报告有没有新版本，不安装")
-	if err := fs.Parse(args); err != nil {
-		fatalf("%v", err)
-	}
-	if err := upgrade(os.Stdout, currentBuild(), *check); err != nil {
+	fs := newFlagSet(upgradeCommand)
+	mustParse(upgradeCommand, fs, args)
+	if err := upgrade(os.Stdout, currentBuild(), flagBool(fs, "check")); err != nil {
 		if !errors.Is(err, errReported) {
 			fatalf("%v", err)
 		}

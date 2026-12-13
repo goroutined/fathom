@@ -37,11 +37,11 @@ fathom 是一个开源的本地工具，把一个代码仓库变成可下钻的�
 
 ## 它能做什么
 
-- **看架构。** 自动把包分到若干层和若干模块（入口在上、基础在下），画出谁依赖谁，标出互相依赖、反向依赖和循环依赖。不靠人画图，也不靠大模型猜。
+- **看架构。** 自动把包归成模块、再把模块排成若干层，一个模块占一层（入口大体在上、基础在下；被别的模块用到的入口会往下沉，图上有标记），画出谁依赖谁，标出互相依赖、反向依赖和循环依赖。不靠人画图，也不靠大模型猜。
 - **看改动。** 比较两个版本（默认最近一次提交到工作区），地图上标出哪些模块变了，从模块点到包、到符号、到源码和 diff。
 - **改名字。** 机器分的层和模块只有路径；人读的名字、角色、备注在页面上直接改，写回仓库的 `.fathom/architecture.yaml`，团队共享。
 
-支持 Go、JS/TS（语言名 `ts`，覆盖 .js .jsx .ts .tsx）、Java。按仓库根目录的清单文件自动认：`go.mod`、`package.json`、`pom.xml` 或 Gradle 构建文件；认不出或者一个仓库里有好几种，就在仓库里建 `.fathom/config.yaml` 写一行 `lang: go`。
+支持 Go、JS/TS（语言名 `ts`，覆盖 .js .jsx .ts .tsx .mjs .cjs .mts .cts）、Java。按仓库根目录的清单文件自动认：`go.mod`、`package.json`、`pom.xml` 或 Gradle 构建文件；认不出或者一个仓库里有好几种，就在仓库里建 `.fathom/config.yaml` 写一行 `lang: go`。
 
 速度：一个 11 万行的 Go 仓库索引半秒多；57 万行的 TS monorepo 约 2.8 秒、峰值内存 132MB；13 万行的 Java 仓库约 0.4 秒。文件没变时直接读缓存，几十毫秒。
 
@@ -58,33 +58,38 @@ fathomctl start -repo /path/to/repo     # 直接打开一个仓库；后台运�
 
 fathomctl arch -repo /path/to/repo      # 架构骨架打到标准输出，-json 出 JSON
 fathomctl diff -repo /path/to/repo      # 两个版本之间结构的变化，-base/-target 指定两端
+fathomctl diff -repo /path/to/repo -staged   # 只看已经 git add、将要提交的；-unstaged 看还没 add 的
 fathomctl cache list                   # 缓存在哪、多大；cache clean 删
 fathomctl upgrade                    # 检查并更新到最新版本
 ```
 
 ## arch 长什么样
 
-以 spring-petclinic 为例（节选）。大模型读不了图，读得了这个：
+以 spring-petclinic 为例（节选，「分层」小节、每个模块下面列包的那几行和最后两小节都省略了）。大模型读不了图，读得了这个：
 
 ```
 仓库 /path/to/spring-petclinic   语言 java
-模块 6   层 3（第 0 层是入口，数字越大越靠基础）
+模块 3，未连到入口 1   层 3（每个模块只占一层：没人依赖它的模块在第 0 层，其余排在依赖它的模块的下一层；数字越大越靠基础）
+孤岛包 1 个（不在任何层，不算在上面的模块数里）
 
 模块
-  第 0 层  org.springframework.samples.petclinic   包 1   被依赖 0   依赖 3
-  第 0 层  service   包 1   被依赖 0   依赖 3
-  第 1 层  owner   包 1   被依赖 2   依赖 1
-  第 1 层  vet   包 1   被依赖 2   依赖 1
-  第 2 层  model   包 1   被依赖 4   依赖 0
-  第 2 层  system   包 1   被依赖 0   依赖 0
+  第 0 层  org.springframework.samples.petclinic   包 1   被依赖 0   依赖 2
+  第 1 层  vet   包 1   被依赖 1   依赖 1
+  第 2 层  model   包 1   被依赖 3   依赖 0
 
-依赖（箭头从使用方指向被使用方，…）
-  owner -> model   1
-  service -> owner   1
-  service -> vet   1
+未连到入口（从任何入口都走不到）  模块 1
+  owner   包 1   导入 model
+
+孤岛包（不在任何层：既不导入别的包，也没有别的包导入它）  包 1
+
+依赖（箭头从使用方指向被使用方，数字是两边有导入关系的「包对」数：一个包导入另一个包算一对）
+  org.springframework.samples.petclinic -> model   1
+  org.springframework.samples.petclinic -> vet   1
+  未连到入口：owner -> model   1
   vet -> model   1
-  …
 ```
+
+开头括号里说的是这次用的排法：层按模块算，一个模块只占一层，没人依赖它的模块在第 0 层。带「未连到入口」的是从入口一路 import 不到的模块，「孤岛包」是谁都不依赖、也没人依赖的包，两类都不占层，所以开头那句把它们单独计数。
 
 ## diff 长什么样
 
@@ -104,7 +109,7 @@ google.golang.org/grpc   [导出面变更]
 ## 目录
 
 ```
-docs/              quickstart 安装与使用；spec 设计决策与实测；schema 插件契约；snapshot 快照模型
+docs/              quickstart 安装与使用；spec 设计决策与实测；schema 插件契约；snapshot 对比的两端和快照怎么存
 skills/fathom/     给 Agent 的技能：什么时候用、怎么问用户、怎么操作；也能直接装成本地技能
 schema/            数据契约：五种节点、四种边。插件和内核唯一的耦合点
 plugins/go/        Go 语言插件，只能 import schema
@@ -113,13 +118,15 @@ plugins/java/      Java 插件（tree-sitter 纯 Go 运行时）：包是 packag
 plugins/internal/  插件共用的基础设施（treelang：解析、文件收集、去重、作用域），也只能 import schema
 engine/
   cmd/fathomctl/   命令行入口，也是插件的登记处
-  internal/arch    从图里推导架构骨架：分层、分组、枢纽、环
-  internal/view    把图和比较结果渲染成页面，以及 arch 的文本输出
+  internal/arch    从图里推导架构骨架：分层、分组、拆模块、枢纽、环
+  internal/view    把图和比较结果渲染成页面，以及 arch 的文本输出；页面按关注点拆在 parts/ 下，构建时拼成一个自包含的 HTML
   internal/server  本地 HTTP 服务和页面用的接口
-  internal/index   索引编排
-  internal/store   SQLite 快照存储
+  internal/index   索引编排：认语言、建图、问插件的规则版本
+  internal/snapshot  准备对比两端要用的图：提交、工作区、暂存区各怎么拿，基线取分叉点
+  internal/store   SQLite 快照存储和缓存的登记簿
   internal/diff    两个快照的结构比较
-  internal/git     读 HEAD 与工作区指纹
+  internal/git     读 HEAD、工作区指纹、分支和提交列表、暂存区，出单个文件的 diff
+  internal/annotate 标注文件和语言配置的读写；标注按节点改，保留注释和顺序
 ```
 
 想接一种新语言，从 [docs/schema.md](docs/schema.md) 开始，Java 插件是最完整的模板。

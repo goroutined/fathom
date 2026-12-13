@@ -96,6 +96,14 @@
   .commit.linked { background:#fdebd8; box-shadow: inset 3px 0 0 var(--orange); }
   .commit.linked .dot { border-color: var(--orange); }
   .commit.twin { background:#fff3e3; }
+  /* 「未提交」这一行下面的三种比法：很轻的三段，选中的那段实心 */
+  .umodes { display:flex; align-items:center; gap:3px; margin: 6px 0 2px; font-weight:400; }
+  .umodes-label { font-size:12.5px; color:var(--muted); margin-right:3px; }
+  .umodes button { font: 12.5px/1.3 -apple-system,"PingFang SC",system-ui,sans-serif; color:#4a5568; background:#fff; border:1px solid #c9d4e0; padding:4px 10px; min-height:28px; cursor:pointer; margin-left:-1px; border-radius:0; }
+  .umodes button:first-of-type { border-radius:6px 0 0 6px; margin-left:0; }
+  .umodes button:last-of-type { border-radius:0 6px 6px 0; }
+  .umodes button:hover { background:#eef4fb; border-color:var(--blue); position:relative; z-index:1; }
+  .umodes button.on { background:var(--blue); border-color:var(--blue); color:#fff; font-weight:600; }
   .line1 { display:flex; align-items:baseline; gap: 10px; min-width:0; }
   .short { font: 13px/1.4 ui-monospace,Menlo,monospace; color:#4a5568; white-space:nowrap; }
   .subject { flex: 1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:14.5px; }
@@ -156,7 +164,10 @@
       <div class="col">
         <div class="col-title">改动之后（目标）</div>
         <div id="targetBranch" title="分支、tag，可以直接输入模糊匹配"></div>
-        <div class="pseudo" data-side="target"><span class="dot"></span><div><div class="line1"><span class="short">未提交</span><span class="subject">工作区 · 磁盘上还没提交的改动</span><span class="when" id="changedNote"></span></div></div></div>
+        <div class="pseudo" data-side="target"><span class="dot"></span><div><div class="line1"><span class="short">未提交</span><span class="subject" id="uncommittedSubject">工作区 · 磁盘上还没提交的改动</span><span class="when" id="changedNote"></span></div>
+        <!-- 没提交的改动的三种比法：选了哪一种，进地图时地址就带对应的两端（见下面 openMap 那一段） -->
+        <div class="umodes" id="umodes"><span class="umodes-label">比法</span><button type="button" data-umode="all" title="全部未提交：最近一次提交 → 工作区，add 过的和没 add 的都在里面">全部</button><button type="button" data-umode="staged" title="已暂存：最近一次提交 → 暂存区，也就是将要提交的内容；地址是 target=index">已暂存</button><button type="button" data-umode="unstaged" title="未暂存：暂存区 → 工作区，add 之后又改的，和还没 add 的新文件；地址是 base=index">未暂存</button></div>
+        </div></div>
         <div class="list" id="targetList"></div>
         <button class="more" id="targetMore" hidden>加载更多</button>
       </div>
@@ -454,17 +465,37 @@ async function load(side) {
   st.more = got.length === PAGE;
 }
 const commitSel = c => ({ kind: 'commit', hash: c.hash, short: c.short, subject: c.subject });
-const refOf = s => !s || s.kind === 'worktree' ? '' : s.hash;
+// 地址里的两端：工作区不带参数；暂存区是保留值 index；提交写它的哈希
+const refOf = s => !s || s.kind === 'worktree' ? '' : s.kind === 'index' ? 'index' : s.hash;
+// 两端现在是什么，对应三种比法里的哪一种：已暂存（目标 = 暂存区）、未暂存（基线 = 暂存区、目标 = 工作区）、
+// 全部（基线 = 最近一次提交、目标 = 工作区）；是别的组合就不高亮
+function uModeOf() {
+  const b = state.base && state.base.sel, t = state.target && state.target.sel;
+  if (t && t.kind === 'index') return 'staged';
+  if (b && b.kind === 'index') return t && t.kind === 'worktree' ? 'unstaged' : null;
+  if (b && b.kind === 'commit' && b.hash === info.head && t && t.kind === 'worktree') return 'all';
+  return null;
+}
+// 最近一次提交：仓库信息里的 HEAD。基线那一列换过分支时它的第一条不是 HEAD，这时照样指回 HEAD
+function headSel() {
+  const c = state.base.commits.find(x => x.hash === info.head);
+  return c ? commitSel(c) : { kind: 'commit', hash: info.head, short: info.head.slice(0, 8), subject: '最近一次提交' };
+}
+// 「未提交」这一行的三种比法各有各的说法：这一行写的是目标那一端
+const UMODE_TEXT = { all: '工作区 · 磁盘上还没提交的改动', staged: '暂存区 · 已经 git add 的改动', unstaged: '工作区 · add 之后又改的，和没 add 的新文件' };
 
 function renderAll() {
   for (const side of ['base', 'target']) { if (state[side]) renderList(side); }
   const l = labelOf(state.base && state.base.sel), r = labelOf(state.target && state.target.sel);
+  const mode = uModeOf();
+  document.querySelectorAll('#umodes button').forEach(b => b.classList.toggle('on', b.dataset.umode === mode));
+  $('uncommittedSubject').textContent = UMODE_TEXT[mode] || (state.target.sel && state.target.sel.kind === 'index' ? UMODE_TEXT.staged : UMODE_TEXT.all);
   const desc = $('openDesc');
   desc.textContent = '比较：' + l + ' → ' + r;
   desc.title = desc.textContent;
   $('openMap').disabled = !l || !r;
 }
-function labelOf(s) { if (!s) return ''; if (s.kind === 'worktree') return '工作区（含未提交）'; return s.short + ' ' + s.subject.slice(0, 36); }
+function labelOf(s) { if (!s) return ''; if (s.kind === 'worktree') return '工作区（含未提交）'; if (s.kind === 'index') return '暂存区（已 git add 的改动）'; return s.short + ' ' + s.subject.slice(0, 36); }
 
 function renderList(side) {
   const st = state[side];
@@ -488,7 +519,8 @@ function renderList(side) {
   }).join('') || '<div class="empty">这个分支没有提交</div>';
   el.more.hidden = !st.more;
   const pseudo = document.querySelector('.pseudo[data-side="' + side + '"]');
-  if (pseudo) pseudo.classList.toggle('sel', !!(st.sel && st.sel.kind === 'worktree'));
+  // 选了工作区或暂存区，这一行都算选中：三种比法都从「未提交」这一行出
+  if (pseudo) pseudo.classList.toggle('sel', !!(st.sel && (st.sel.kind === 'worktree' || st.sel.kind === 'index')));
 }
 
 for (const side of ['base', 'target']) {
@@ -545,9 +577,23 @@ for (const side of ['base', 'target']) {
   });
 }
 document.querySelector('.pseudo').addEventListener('click', () => { state.target.sel = { kind: 'worktree' }; renderAll(); });
+// 三种比法：全部是最近一次提交 → 工作区；已暂存是最近一次提交 → 暂存区；未暂存是暂存区 → 工作区。
+// 基线那一端原来手选了别的提交时也换回最近一次提交，和地图页头上那一排切换是同一个规矩
+$('umodes').addEventListener('click', ev => {
+  const btn = ev.target.closest('button[data-umode]');
+  if (!btn) return;
+  // 点的是按钮，不算点了「未提交」这一行
+  ev.stopPropagation();
+  if (btn.dataset.umode === 'staged') { state.target.sel = { kind: 'index' }; state.base.sel = headSel(); }
+  else if (btn.dataset.umode === 'unstaged') { state.target.sel = { kind: 'worktree' }; state.base.sel = { kind: 'index' }; }
+  else { state.target.sel = { kind: 'worktree' }; state.base.sel = headSel(); }
+  renderAll();
+});
 $('openMap').addEventListener('click', () => {
   const p = new URLSearchParams({ repo });
-  const b = refOf(state.base.sel), t = refOf(state.target.sel);
+  // 三种比法里基线是最近一次提交的不写 base（不写就是它）：已暂存只带 target=index，未暂存只带 base=index，全部都不带。
+  // 别的组合（手选了别的提交、分支对分支）照旧把两端都写上
+  const b = uModeOf() ? '' : refOf(state.base.sel), t = refOf(state.target.sel);
   if (b) p.set('base', b);
   if (t) p.set('target', t);
   showLoading('正在打开地图，第一次用到某个版本要索引几秒…');

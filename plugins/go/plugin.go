@@ -1,6 +1,6 @@
 // Package goplugin 把 Go 仓库解析成 schema.Graph。
 //
-// 边界约定：这个包只能 import schema，不得 import 引擎的任何包。
+// 边界约定：这个包只能 import schema 和 plugins/internal 下的公共辅助包，不得 import 引擎的任何包。
 // Go 的语法和类型概念（ast、types）不允许越过这个包。
 //
 // 索引策略是分层的：
@@ -8,6 +8,9 @@
 //   - 符号图只覆盖主模块内的符号，外部包只保留包节点。
 //   - 调用边来自类型检查后的静态解析，接口调用会落到接口方法的声明上，
 //     不做动态派发推断——宁可少一条边，也不要一条错的边。
+//
+// 测试代码和另两种语言一个规矩：目录下的 _test.go 算这个包的测试文件，只建文件节点，
+// 不加载、不建符号、不产生依赖（开 Tests 加载会把测试变体整个再加载一遍，太贵）。
 package goplugin
 
 import (
@@ -25,6 +28,7 @@ import (
 
 	"golang.org/x/tools/go/packages"
 
+	"github.com/goroutined/fathom/plugins/internal/treelang"
 	"github.com/goroutined/fathom/schema"
 )
 
@@ -36,6 +40,12 @@ func New() *Plugin { return &Plugin{} }
 
 // Lang 返回语言名，写进 Graph.Lang。
 func (p *Plugin) Lang() string { return "go" }
+
+// RuleVersion 返回插件的规则版本，内核靠它让旧快照自动作废（接口是 engine/internal/index 里的 RuleVersioned，这里不用 import）。
+// 每改一次会影响产出的规则就加一：哪些目录跳过、测试代码怎么算、导入和引用怎么解析；
+// plugins/internal/treelang 里影响产出的改动（比如共用的排除名单）也一样。只修问题、改性能而不改产出的不用动。
+// 现在的规则（版本 2）：_test.go 只建文件节点，示例等目录不进地图，package main 所在的包报成入口。
+func (p *Plugin) RuleVersion() int { return 2 }
 
 // Match 让插件自己认领仓库：根目录有 go.mod 就是 Go。
 // 判断放在插件里，内核不认识 go.mod 是什么东西。
@@ -195,6 +205,7 @@ type builder struct {
 	edges  []schema.Edge
 	nodeID map[string]bool
 	edgeIx map[edgeKey]int
+	mains  []string // package main 的包 ID，启动入口
 
 	// skip 记录本次 inspect 里已经处理过的表达式节点，避免重复计边。
 	skip map[ast.Node]bool
@@ -209,6 +220,9 @@ func (b *builder) collect(pkgs []*packages.Package) {
 	}
 	// 只出现在 Imports 里、没被单独加载的依赖，这里补齐。
 	for _, p := range pkgs {
+		if b.excluded(p.PkgPath) {
+			continue
+		}
 		for _, imp := range p.Imports {
 			b.addPackage(imp.PkgPath, imp.Name)
 		}
@@ -216,8 +230,12 @@ func (b *builder) collect(pkgs []*packages.Package) {
 
 	// 第二遍：文件、符号，以及符号级边。
 	for _, p := range pkgs {
-		if b.isExternal(p.PkgPath) {
+		if b.isExternal(p.PkgPath) || b.excluded(p.PkgPath) {
 			continue
+		}
+		// package main 是启动入口。不开 Tests 加载，_test.go 里的 package main 进不来
+		if p.Name == "main" {
+			b.mains = append(b.mains, packageID(p.PkgPath))
 		}
 		b.addFiles(p)
 		b.addSymbols(p)
@@ -225,12 +243,15 @@ func (b *builder) collect(pkgs []*packages.Package) {
 
 	// 第三遍：import 边。
 	for _, p := range pkgs {
-		if b.isExternal(p.PkgPath) {
+		if b.isExternal(p.PkgPath) || b.excluded(p.PkgPath) {
 			continue
 		}
 		from := packageID(p.PkgPath)
 		for _, imp := range p.Imports {
-			b.addEdge(from, packageID(imp.PkgPath), schema.EdgeImports, 1)
+			// 指向不进地图的目录的依赖跟着消失：那些包在图上不存在，留着边也是悬空的
+			if !b.excluded(imp.PkgPath) {
+				b.addEdge(from, packageID(imp.PkgPath), schema.EdgeImports, 1)
+			}
 		}
 	}
 }
@@ -238,6 +259,9 @@ func (b *builder) collect(pkgs []*packages.Package) {
 func (b *builder) addPackage(pkgPath, name string) {
 	id := packageID(pkgPath)
 	if b.nodeID[id] {
+		return
+	}
+	if b.excluded(pkgPath) {
 		return
 	}
 	if name == "" {
@@ -253,6 +277,16 @@ func (b *builder) addPackage(pkgPath, name string) {
 		Position: schema.Position{File: b.relPkg(pkgPath)},
 		External: b.isExternal(pkgPath),
 	})
+}
+
+// excluded 报告主模块里的一个包是不是落在不进地图的目录里（示例、基准、固定数据，名单在 treelang）。
+// 模块根和外部包永远不算：模块路径自己带着 example 这种段是常事，不能因此把根包丢掉。
+func (b *builder) excluded(pkgPath string) bool {
+	rel, ok := strings.CutPrefix(pkgPath, b.module+"/")
+	if !ok {
+		return false
+	}
+	return treelang.HasNotProductDir(rel)
 }
 
 // groupOf 把包路径切成层级段，供视图分组。
@@ -297,6 +331,10 @@ func (b *builder) addFiles(p *packages.Package) {
 		rel := b.relFile(f)
 		id := "file:" + rel
 		if !b.nodeID[id] {
+			var attrs map[string]string
+			if strings.HasSuffix(f, "_test.go") {
+				attrs = treelang.TestAttrs()
+			}
 			b.nodeID[id] = true
 			b.nodes = append(b.nodes, schema.Node{
 				ID:       id,
@@ -304,6 +342,7 @@ func (b *builder) addFiles(p *packages.Package) {
 				Name:     filepath.Base(rel),
 				Pkg:      p.PkgPath,
 				Position: schema.Position{File: rel, Line: 1, Column: 1},
+				Attrs:    attrs,
 			})
 		}
 		b.addEdge(pkgID, id, schema.EdgeContains, 1)
@@ -543,12 +582,18 @@ func (b *builder) graph() *schema.Graph {
 		return b.edges[i].Kind < b.edges[j].Kind
 	})
 
-	return &schema.Graph{
+	g := &schema.Graph{
 		Root:   b.root,
 		Module: b.module,
 		Nodes:  b.nodes,
 		Edges:  b.edges,
 	}
+	// 入口按包路径排序；pkgs 已经按路径排过，这里只是保险
+	if len(b.mains) > 0 {
+		g.Entries = append([]string(nil), b.mains...)
+		sort.Strings(g.Entries)
+	}
+	return g
 }
 
 func (b *builder) position(pos token.Pos) schema.Position {

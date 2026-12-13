@@ -48,3 +48,28 @@ func TestAssembledPageIsWhole(t *testing.T) {
 		t.Fatalf("页面应该以 </html> 结尾")
 	}
 }
+
+// 说明书是新加的一组片段：壳子在骨架里，样式和脚本各一片。这里钉住它们接好的几件事，
+// 免得以后加片段时把顺序挪坏：样式排在所有别的样式之后（它是盖在最上面的弹框），
+// 脚本排在骨架之后、启动那一段之前；页面上真的有问号指向「长线」，openManual 只定义一次。
+func TestManualIsWired(t *testing.T) {
+	for _, want := range []string{`id="manual"`, `data-manual="长线"`, `function openManual(`} {
+		if got := strings.Count(template, want); got != 1 {
+			t.Errorf("拼出来的页面里 %q 应该恰好出现一次，实际 %d 次", want, got)
+		}
+	}
+	pos := make(map[string]int, len(pageParts))
+	lastCSS := ""
+	for i, n := range pageParts {
+		pos[n] = i
+		if strings.HasSuffix(n, ".css") {
+			lastCSS = n
+		}
+	}
+	if lastCSS != "21-style-manual.css" {
+		t.Errorf("说明书的样式应该是最后一片样式，实际最后一片是 %s", lastCSS)
+	}
+	if !(pos["22-body.html"] < pos["75-manual.js"] && pos["75-manual.js"] < pos["99-hover-init.js"]) {
+		t.Errorf("说明书的脚本应该排在骨架之后、启动之前，实际排在第 %d 片", pos["75-manual.js"])
+	}
+}

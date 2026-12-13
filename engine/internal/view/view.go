@@ -33,30 +33,32 @@ var partDir embed.FS
 // 新增片段必须登记在这里，漏了会有测试报出来（TestEveryPartIsListed）。
 // 几个人同时改页面时各认领各的片段，不同片段的改动互不覆盖。
 var pageParts = []string{
-	"00-head.html",       // 文档头
-	"10-style-base.css",  // 页面骨架、页头、面包屑、图例、气泡
-	"12-style-panel.css", // 右栏：头部、各块、行、标签、「＋」的菜单、提示
-	"14-style-arch.css",  // 架构图：层带、模块框、线、图钉、来源线
-	"16-style-rows.css",  // 右栏的包行、符号胶囊
-	"18-style-focus.css", // 模块视图：三列、线、接点
-	"20-style-code.css",  // 文件窗口、diff、语法高亮
-	"22-body.html",       // 页头和主体的骨架，到主脚本之前
-	"30-data.js",         // 页面数据，和从数据推出来的东西
-	"32-state-canvas.js", // 状态、画布、视图变换、右栏用的公共小件
-	"40-arch.js",         // 架构图
-	"45-history.js",      // 重画、地址、浏览器历史
-	"50-focus.js",        // 模块视图
-	"55-crumb.js",        // 面包屑
-	"60-panel.js",        // 右栏的各种详情
-	"65-events.js",       // 画布上的点击、拖拽、缩放
-	"68-bubbles.js",      // 架构图上选中模块后的气泡和改名
-	"70-header.js",       // 页头：仓库、对比、摘要
-	"72-anno.js",         // 标注保存
-	"74-resize.js",       // 右栏宽度拖拽
-	"80-code.js",         // 语法高亮、文件窗口
-	"82-nav.js",          // 右栏里点一下之后图怎么动、进模块视图
-	"90-split.js",        // 自定义分组
-	"99-hover-init.js",   // 图和右栏互相指认、启动
+	"00-head.html",        // 文档头
+	"10-style-base.css",   // 页面骨架、页头、面包屑、图例、气泡
+	"12-style-panel.css",  // 右栏：头部、各块、行、标签、「＋」的菜单、提示
+	"14-style-arch.css",   // 架构图：层带、模块框、线、图钉、来源线
+	"16-style-rows.css",   // 右栏的包行、符号胶囊
+	"18-style-focus.css",  // 模块视图：三列、线、接点
+	"20-style-code.css",   // 文件窗口、diff、语法高亮
+	"21-style-manual.css", // 说明书：问号、弹框、标签栏、正文
+	"22-body.html",        // 页头和主体的骨架，到主脚本之前
+	"30-data.js",          // 页面数据，和从数据推出来的东西
+	"32-state-canvas.js",  // 状态、画布、视图变换、右栏用的公共小件
+	"40-arch.js",          // 架构图
+	"45-history.js",       // 重画、地址、浏览器历史
+	"50-focus.js",         // 模块视图
+	"55-crumb.js",         // 面包屑
+	"60-panel.js",         // 右栏的各种详情
+	"65-events.js",        // 画布上的点击、拖拽、缩放
+	"68-bubbles.js",       // 架构图上选中模块后的气泡和改名
+	"70-header.js",        // 页头：仓库、对比、摘要
+	"72-anno.js",          // 标注保存
+	"74-resize.js",        // 右栏宽度拖拽
+	"75-manual.js",        // 说明书：问号打开、按标签定位、焦点和关闭
+	"80-code.js",          // 语法高亮、文件窗口
+	"82-nav.js",           // 右栏里点一下之后图怎么动、进模块视图
+	"90-split.js",         // 自定义分组
+	"99-hover-init.js",    // 图和右栏互相指认、启动
 }
 
 var template = assemblePage()
@@ -174,9 +176,6 @@ type Params struct {
 	Repo   string `json:"repo"`
 	Base   string `json:"base"`
 	Target string `json:"target"`
-	// LayerMode 是地址里的分层规则（layers 参数）：空是从基础往上数，entry 是从入口往下数（试验）。
-	// 页头的下拉靠它回显，页内跳转、换架构图时也靠它带着走。
-	LayerMode string `json:"layers,omitempty"`
 }
 
 // CacheInfo 告诉用户缓存放在哪、有多大。缓存是用户磁盘上的东西，不能藏着。
@@ -200,8 +199,9 @@ type Options struct {
 	Repos        []RepoEntry // 最近打开的仓库
 	Refs         []RefEntry  // 基线候选
 	Cache        CacheInfo
-	// LayerMode 是分层规则，空是默认的（从基础往上数）。
-	LayerMode arch.LayerMode
+	// PinEntries 用旧排法：入口固定在第 0 层（见 arch.Options）。默认关着，入口照普通规则排。
+	// 只影响架构图怎么算，不影响索引。
+	PinEntries bool
 }
 
 // Data 是嵌进页面的数据。
@@ -248,7 +248,7 @@ func Project(repo string, g *schema.Graph, r *diff.Result, bandCount int, opt Op
 		Repos:         opt.Repos,
 		Refs:          opt.Refs,
 		Cache:         opt.Cache,
-		Arch:          buildArch(repo, g, bandCount, opt.LayerMode),
+		Arch:          buildArch(repo, g, bandCount, arch.Options{PinEntries: opt.PinEntries}),
 	}
 
 	// 文件归哪个包：先从「包 → 文件」的包含边反查
@@ -357,24 +357,12 @@ func ownerPkg(file string, dirs map[string]string) string {
 
 // buildArch 算架构骨架：先读标注（自定义分组参与分组计算），算完再把名字和职责贴上去。
 // 页面、换图的接口、命令行用的都是这一个，三处看到的图一致。
-func buildArch(repo string, g *schema.Graph, bandCount int, mode arch.LayerMode) *arch.Architecture {
+// opts 是分层规则的开关，零值就是默认的排法（入口不固定在第 0 层）。
+func buildArch(repo string, g *schema.Graph, bandCount int, opts arch.Options) *arch.Architecture {
 	// 标注要先读：自定义分组参与分组计算，名字、职责、备注才是事后贴上去的
 	f, _ := annotate.Load(repo)
-	a := arch.BuildWith(g, bandCount, splitsOf(f), mode)
+	a := arch.BuildWith(g, bandCount, splitsOf(f), opts)
 	applyFile(f, a)
-	// 层名是按默认规则起的（「进程入口」在第 0 层），换成对照的试验规则后对不上，不套用。
-	// 自动拆出来的片（路径里带 # 的）同理：两种规则下切出来的片不是同一批包，名字套上去就是张冠李戴。
-	// 目录模块和自定义分组的名字照常生效，它们在哪种规则下都是同一批包
-	if mode != "" {
-		for i := range a.Bands {
-			a.Bands[i].Label = ""
-		}
-		for i := range a.Groups {
-			if !a.Groups[i].Manual && strings.Contains(a.Groups[i].Path, "#") {
-				a.Groups[i].Label, a.Groups[i].Role, a.Groups[i].Note = "", "", ""
-			}
-		}
-	}
 	return a
 }
 

@@ -51,7 +51,11 @@ function armConfirm(el, label, action) {
 async function refreshArch() {
   let na;
   try {
-    const q = new URLSearchParams({ repo: repoPath, base: PARAMS.base || '', target: PARAMS.target || '', layers: PARAMS.layers || '' });
+    // 地址里带了排法的参数（pin=1 是入口都固定在第 0 层；unpin 是它改名以前的写法）的原样带上：
+    // 不带的话服务按它启动时的参数算，在另一种排法的页面上改分组，保存后图会弹回去
+    const qs = new URLSearchParams(location.search);
+    const q = new URLSearchParams({ repo: repoPath, base: PARAMS.base || '', target: PARAMS.target || '' });
+    ['pin', 'unpin'].forEach(k => { if (qs.has(k)) q.set(k, qs.get(k)); });
     const res = await fetch('/api/arch?' + q.toString());
     if (!res.ok) throw new Error(await res.text());
     na = (await res.json()).arch;
@@ -113,14 +117,50 @@ async function deleteSplit(name, el) {
 }
 
 // 给自定义分组改名。名字是身份的一部分（模块路径是 #名字），所以地址里的选中、正在看的那个模块都要跟着换
+// 别名和原来的名字一样的（图上看着就是没有别名），名字换了别名也跟着换：不然旧的名字会变成一条别名，留在框的第一行
 async function renameSplit(grp, name) {
   const oldPath = grp.path, newPath = '#' + name;
+  const follow = !!grp.label && grp.label === grp.display;
   if (!(await splitCall({ action: 'rename', name: oldPath.slice(1), to: name }))) return false;
   grp.path = newPath; grp.name = name; grp.display = name;
   if (selectedGroup === oldPath) selectedGroup = newPath;
+  // 先等别名写完再换图：两样同时发的话，图可能是按旧别名算出来的
+  if (follow) { grp.label = name; await saveAnno('group', newPath, name, 'label'); }
   await refreshArch();
   return true;
 }
+
+// 右栏里改自定义分组的名字（标注文件里的键）的小格子。头部和图上的气泡改的是框的第一行显示的那个：
+// 起了别名是别名，没起别名才是名字。名字是身份，只在这里改。默认收着，只露一行小字；点开是一个输入框，
+// 回车或者点到别处保存，Esc 还原。保存走 renameSplit：键跟着换，图上、地址里、历史里对得上
+let splitKeyOpen = false;    // 这一格刚才点开了没有：右栏重画以后照旧
+function splitKeyBox(g) {
+  return `<details class="split-key"${splitKeyOpen ? ' open' : ''}>` +
+    `<summary title="标注文件里用这个名字当键，地址、改名、删除用的也是它">分组的名字（标注文件里的键）</summary>` +
+    `<input class="split-key-input" data-path="${esc(g.path)}" value="${esc(g.display)}" spellcheck="false" autocomplete="off" aria-label="分组的名字（标注文件里的键）" title="回车保存，Esc 取消"></details>`;
+}
+// toggle 不冒泡，只能在捕获阶段接
+panel.addEventListener('toggle', ev => { const d = ev.target.closest('.split-key'); if (d) splitKeyOpen = d.open; }, true);
+panel.addEventListener('keydown', ev => {
+  const inp = ev.target.closest('.split-key-input');
+  if (!inp || isImeKey(ev)) return;
+  if (ev.key === 'Enter') { ev.preventDefault(); inp.blur(); }
+  else if (ev.key === 'Escape') {
+    ev.preventDefault();
+    inp._cancel = true;
+    inp.value = (A.groups.find(x => x.path === inp.dataset.path) || {}).display || inp.value;
+    inp.blur();
+  }
+});
+panel.addEventListener('focusout', ev => {
+  const inp = ev.target.closest('.split-key-input');
+  if (!inp) return;
+  const g = A.groups.find(x => x.path === inp.dataset.path), v = inp.value.trim();
+  // 还原（Esc）、没改动、清空：都不保存，输入框换回现在的名字
+  if (inp._cancel || !g || !v || v === g.display) { inp._cancel = false; if (g) inp.value = g.display; return; }
+  inp.classList.add('busy');
+  renameSplit(g, v).then(ok => { splitKeyOpen = true; if (!ok) { inp.classList.remove('busy'); inp.value = g.display; } });
+});
 
 // 空了的自定义分组：列的包都不在了，图上没有它。列出它的包，每一行可以删掉整个分组
 function showEmptySplits() {
