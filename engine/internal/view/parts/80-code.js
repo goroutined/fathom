@@ -45,7 +45,8 @@ for (const lang of Object.keys(HL_RULES)) {
 // 拿 Go 的规则去高亮它们只会出一堆莫名其妙的颜色。认不出的扩展名（Makefile、Dockerfile、.md）不高亮
 const EXT_LANG = { go: 'go', java: 'java', ts: 'ts', tsx: 'ts', mts: 'ts', cts: 'ts', js: 'ts', jsx: 'ts', mjs: 'ts', cjs: 'ts' };
 function hlLang(file) {
-  return HL[EXT_LANG[file.slice(file.lastIndexOf('.') + 1).toLowerCase()]] || '';
+  // 返回语言名，highlight 里再拿它去 HL 里取编译好的规则
+  return EXT_LANG[file.slice(file.lastIndexOf('.') + 1).toLowerCase()] || '';
 }
 // diff 行的第一个字符是 +、- 或空格，代码从第二个字符起；头尾的元信息行不高亮
 function codePart(l, cls) {
@@ -131,8 +132,12 @@ function renderHeads(hasDiff) {
   const scope = changeScope() ? '（' + changeScope() + '）' : '';
   const cmp = DATA.diff ? `${baseName} → ${targetName}${scope}` : '';
   diffHead.innerHTML = hasDiff ? `<b>diff</b><span>${esc(cmp)}</span><span>${esc(changeNum(fileChanges.find(x => x.path === c.file)))}</span>` : '';
-  const ver = c.ref ? `基线 ${sideName('base', DATA.diff ? DATA.diff.Base : c.ref)}` : targetName + scope;
-  srcHead.innerHTML = `<b>源码</b><span>${esc(ver)}</span>` + (c.line ? `<span>第 ${c.line} 行</span>` : '');
+  // 右边这一栏的标题：改动以后的样子叫「对照最终代码」，后面跟着它是哪个版本；删除的文件显示的是删除之前的版本，标题写明。
+  // 不叫「源码」：那样看不出它是改前还是改后
+  const deleted = (fileChangeMap.get(c.file) || {}).status === 'D';
+  const title = !c.ref ? '对照最终代码' : deleted ? '删除之前的代码' : '改动之前的代码';
+  const ver = c.ref ? sideName('base', DATA.diff ? DATA.diff.Base : c.ref) : targetName + scope;
+  srcHead.innerHTML = `<b>${title}</b><span>${esc(ver)}</span>` + (c.line ? `<span>第 ${c.line} 行</span>` : '');
 }
 
 function changeNum(c) {

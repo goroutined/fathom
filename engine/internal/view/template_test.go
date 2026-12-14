@@ -1,9 +1,71 @@
 package view
 
 import (
+	"encoding/json"
+	"os/exec"
 	"strings"
 	"testing"
 )
+
+// 语法高亮曾经被改坏过一次：hlLang 原来返回语言名，有一次被改成返回编译好的规则对象，
+// highlight 还是拿它当语言名去 HL 里取，取不到就整页不高亮。这里把两件事钉住：
+// hlLang('a.go') 返回 "go"；highlight 一行 Go 代码会产出 tk- 开头的 span。
+// 先按源码静态检查一遍（任何时候都跑）；机器上有 node 时再把这几段脚本真的跑一遍。
+func TestSyntaxHighlightKeepsWorking(t *testing.T) {
+	i := strings.Index(template, "const HL_RULES = {")
+	j := strings.Index(template, "function codePart(")
+	k := strings.Index(template, "function highlight(line, lang) {")
+	if i < 0 || j < 0 || k < 0 || !(i < j && j < k) {
+		t.Fatalf("页面里找不到语法高亮的规则和函数（HL_RULES=%d codePart=%d highlight=%d）", i, j, k)
+	}
+	end := k + strings.Index(template[k:], "\n}\n") + 3
+	rules, hl, hi := template[i:j], template[strings.Index(template, "function hlLang(file) {"):j], template[k:end]
+	// hlLang 只负责挑语言名：从扩展名表里取，不去碰编译好的规则
+	if !strings.Contains(hl, "return EXT_LANG[") || strings.Contains(hl, "HL[") {
+		t.Errorf("hlLang 应该返回语言名（从 EXT_LANG 里取），现在是：\n%s", hl)
+	}
+	if !strings.Contains(hi, "HL[lang]") {
+		t.Errorf("highlight 应该拿语言名去 HL 里取规则，现在是：\n%s", hi)
+	}
+
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("这台机器上没有 node，只做了静态检查")
+	}
+	// highlight 用到 esc；测试的输入里没有需要转义的字符，给一个原样返回的就够
+	harness := rules + "\nconst esc = s => String(s);\n" + hi + `
+const has = (file, line) => /class="tk-/.test(highlight(line, hlLang(file)));
+console.log(JSON.stringify({
+	lang: hlLang('a.go'),
+	go: has('a.go', 'func main() { return 1 }'),
+	ts: has('a.ts', 'export const x: number = 1;'),
+	java: has('A.java', 'public class A { private int x = 1; }'),
+	md: has('a.md', '# Title and *text*'),
+}));
+`
+	out, err := exec.Command(node, "-e", harness).Output()
+	if err != nil {
+		t.Fatalf("跑语法高亮的脚本失败：%v", err)
+	}
+	var got struct {
+		Lang             string `json:"lang"`
+		Go, Ts, Java, Md bool
+	}
+	if err := json.Unmarshal(out, &got); err != nil {
+		t.Fatalf("脚本的输出不是预期的 JSON：%v（%s）", err, out)
+	}
+	if got.Lang != "go" {
+		t.Errorf("hlLang('a.go') 应该返回 go，实际是 %q", got.Lang)
+	}
+	for name, ok := range map[string]bool{"Go": got.Go, "TypeScript": got.Ts, "Java": got.Java} {
+		if !ok {
+			t.Errorf("%s 代码没有被高亮（没有产出 tk- 开头的 span）", name)
+		}
+	}
+	if got.Md {
+		t.Errorf("Markdown 不应该被高亮")
+	}
+}
 
 // 拼页面的片段清单要和 parts/ 目录一一对应：新加了片段忘了登记，页面会悄悄少一块，
 // 而且不会报错。清单里写了、文件却不在的，是编译期就嵌不进去，这里一并查。
