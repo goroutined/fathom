@@ -5,7 +5,6 @@ const panelTitle = document.getElementById('panelTitle');
 // showGroup 画一个模块的详情。架构页上它同时把「当前模块」设成这个模块；
 // 模块视图里选中一个上下游的框时只借它的详情（asContext 传 false），当前模块不变。
 function showGroup(g, asContext = true) {
-  const ch = (g.packages || []).filter(p => pkgChanged(p));
   const upstream = A.edges.filter(e => e.to === g.path);
   const downstream = A.edges.filter(e => e.from === g.path);
 
@@ -40,11 +39,7 @@ function showGroup(g, asContext = true) {
   // 自定义分组里的包行带「移除」而不是「＋」
   const own = list => list.slice().sort().map(p => pkgRow(p, escPath(rel(p)), false, g.display)).join('');
 
-  // 顺序：本次变更 → 已不在的包 → 这个模块的包 → 上游 → 下游
-  if (ch.length) {
-    // 标题平时是「本次变更」；比的是暂存区那一侧时写明「已暂存」还是「未暂存」（见 70-header.js 的 changeTitle）
-    html += blk(changeTitle(), `${ch.length} 个包`, manual ? own(ch) : pkgRows(ch), true, 'file', 'group:changes');
-  }
+  // 顺序：已不在的包 → 这个模块的包 → 上游 → 下游。改动的文件在左侧文件树里，右栏不再列「本次变更」
   if (gone.length) {
     let inner = '';
     gone.forEach(p => {
@@ -90,7 +85,7 @@ function pkgRow(p, nameHTML, far, rm) {
     : `<span class="add" title="加到一个自定义分组（可以跨模块挑包）">＋</span>`;
   return `<div class="row pkg-pick${far ? ' far' : ''}${c ? ' orphan' : ''}${p === selectedPkg ? ' sel' : ''}" data-pkg="${esc(p)}" title="${esc(p)}"><span class="mark${c ? ' mod' : ''}">${c ? '●' : '·'}</span><span class="kind pkg">包</span><span class="name">${nameHTML}</span>${c ? badgeHTML(p) : ''}${tail}${goTag(p)}</div>`;
 }
-// 包列表：打平列全名，和图上的写法一致。「本次变更」和「这个模块的包」共用。
+// 包列表：打平列全名，和图上的写法一致。
 // 原来按目录分组、目录头下面放短名，和图上、和上下游模块详情里的写法都不一样
 function pkgRows(packages) {
   return packages.slice().sort().map(p => pkgRow(p, escPath(rel(p)))).join('');
@@ -108,25 +103,14 @@ function sidePkgRows(g) {
 
 function showPkg(p) {
   const syms = symbolsByPkg[p] || [];
-  const d = changedPkg.get(p);
-  const fs = filesByPkg.get(p) || [];
   // 上游是依赖我的，下游是我依赖的；右栏的两块列表按这个顺序排
   const ins = (pkgRev.get(p) || []).slice().sort();
   const outs = (pkgDeps.get(p) || []).slice().sort();
 
-  const badge = pkgChanged(p) ? ` · ${esc(changeLabel(p) === '新增' ? '新增' : '变更 ' + changeLabel(p))}` : '';
-  let html = panelHead('pkg', esc(rel(p)), p, `${syms.length} 个符号 · 上游 ${ins.length} · 下游 ${outs.length}${badge}`);
+  // 头部不写变更的行数了：改动的文件在左侧文件树里
+  let html = panelHead('pkg', esc(rel(p)), p, `${syms.length} 个符号 · 上游 ${ins.length} · 下游 ${outs.length}`);
 
-  // 顺序：本次变更 → 类型 → 函数 → 上游 → 下游。
-  // 文件级在前（git 看到的所有改动），符号级在后（结构上增删了什么）
-  // 文件行不在这里列了：这次对比的全部文件在左侧文件树里（见 79-tree.js），这里只留符号行。
-  // 一个符号都没增删、只是改了函数体这种，这里就没有可列的，提一句去哪里找文件
-  if (fs.length || d) {
-    const changes = changeBlock(fs, d);
-    html += changes;
-    if (!changes && fs.length) html += `<div class="note">${fs.length} 个文件有改动，列在左侧的文件树里，点文件看 diff。</div>`;
-  }
-
+  // 顺序：类型 → 函数 → 上游 → 下游
   html += typeSection(syms);
 
   const funcs = syms.filter(s => s.kind === 'func');
@@ -203,30 +187,6 @@ function typeSection(syms) {
   return sec('pkg:type', `类型和方法`, `${types.length} 个类型 · ${methods.length} 个方法`, inner, 'plain', 'sym');
 }
 
-// 本次变更块：只列符号行，点开滚到该符号所在的 hunk。文件行原来也在这里，现在全部在左侧文件树里（见 79-tree.js）。
-// 删除的符号行号是旧版本的，用 side=old 去旧版本那一侧找。没有符号行就返回空，这块不出。
-function changeBlock(fs, d) {
-  let inner = '';
-  const rows = [];
-  // Go 的空切片序列化出来是 null，不能直接 forEach
-  // 包节点自己的增删不列：新包这件事由文件和符号已经说清楚了
-  const push = (list, cls, mark, side) => (list || []).forEach(x => {
-    if (x.Node.kind !== 'package') rows.push([cls, mark, x, side]);
-  });
-  push(d && d.Added, 'add', '+', 'new');
-  push(d && d.Modified, 'mod', '~', 'new');
-  push(d && d.Removed, 'del', '−', 'old');
-  if (!rows.length) return '';
-  if (rows.length) {
-    inner += `<div class="sub-head">符号 · ${rows.length}</div>`;
-    rows.forEach(([cls, mark, x, side]) => {
-      const pos = x.Node.position || {};
-      inner += `<div class="row chg" data-file="${esc(pos.file || '')}" data-line="${pos.line || 0}" data-side="${side}" title="${esc(chgNote(x) || '点开看 diff')}" ><span class="mark ${cls}">${mark}</span><span class="kind sym">${esc(KIND_CN[x.Node.kind] || x.Node.kind)}</span><span class="name">${esc(x.Node.recv ? x.Node.recv + '.' + x.Node.name : x.Node.name)}</span><span class="note">${esc(chgNote(x))}</span></div>`;
-    });
-  }
-  return blk(changeTitle(), `${rows.length} 个符号`, inner, true, 'file', 'pkg:changes');
-}
-
 // 「仓库文件」的详情：归不到任何模块的改动，按顶层目录各有多少个，文件多的目录排前面。
 // 文件本身列在左侧的文件树里，这里不再逐个列（见 79-tree.js）。
 // 它不是模块：没有上下游、名字不可改、没有模块视图，所以头部只有名字和一句说明
@@ -238,12 +198,8 @@ function showLoose() {
     byTop.get(t).push(c);
   });
   const tops = [...byTop.keys()].sort((a, b) => byTop.get(b).length - byTop.get(a).length || a.localeCompare(b));
-  let inner = '<div class="row-gap">文件在左侧的文件树里，点一个文件看 diff。</div>';
-  tops.forEach(t => {
-    inner += `<div class="row" title="${esc(t)} 下有 ${byTop.get(t).length} 个文件改动"><span class="kind file">目录</span><span class="name">${esc(t)}</span><span class="note">${byTop.get(t).length} 个文件</span></div>`;
-  });
-  panel.innerHTML = panelHead('out', '仓库文件', '不属于任何模块', `${looseFiles.length} 个文件有改动 · 不参与代码依赖，不占层`, '文件') +
-    blk(`按目录`, `${looseFiles.length} 个文件`, inner, true, 'file', 'loose:changes');
+  // 文件本身列在左侧的文件树里，这里只留头部的一句说明
+  panel.innerHTML = panelHead('out', '仓库文件', '不属于任何模块', `${looseFiles.length} 个文件有改动，列在左侧的文件树里，点文件看 diff · 不参与代码依赖，不占层`, '文件') + '<div class="note">鼠标放在这一栏上，文件树里不属于任何模块的改动文件会亮起来。</div>';
   panelGroup = LOOSE;
   markActive();
 }
@@ -265,17 +221,6 @@ function selectIsland() {
   selectedGroup = g.path;
   showGroup(g);
   render();
-}
-
-function chgNote(x) {
-  if (x.Change === 'removed') return '旧版本';
-  const notes = [];
-  if (x.Change === 'modified') {
-    (x.Changed || []).forEach(f => notes.push({ exported: '导出属性变化', file: '换文件', recv: '接收者变化', attrs: '属性变化' }[f] || f));
-  } else if (x.Node.exported) {
-    notes.push('导出');
-  }
-  return notes.join('、');
 }
 
 function baseName(p) {

@@ -274,7 +274,7 @@ function gotoSrcLine(n) {
   renderHeads(diffCol.classList.contains('on'));
 }
 
-// 右侧列表当目录：当前打开的符号行（或符号胶囊）高亮，并滚到可见；左侧文件树里正开着的文件行也标出来、滚到可见
+// 右侧列表当目录：当前打开的符号胶囊高亮，并滚到可见；左侧文件树里正开着的文件行也标出来、滚到可见
 function markActive() {
   panel.querySelectorAll('.active').forEach(el => el.classList.remove('active'));
   if (typeof markTree === 'function') markTree();
@@ -286,10 +286,7 @@ function markActive() {
     if (r.top < tr.top || r.bottom > tr.bottom - 10) trow.scrollIntoView({ block: 'nearest' });
   }
   const f = CSS.escape(code.file);
-  let row = code.line && panel.querySelector(`.row.chg[data-file="${f}"][data-line="${code.line}"]`);
-  if (!row && code.line) row = panel.querySelector(`.chip[data-file="${f}"][data-line="${code.line}"]`);
-  // 文件行没有行号（符号行一定有 data-line，哪怕是 0）。删除的文件行带着 data-side=old，不能拿它当判据
-  if (!row) row = panel.querySelector(`.row.chg[data-file="${f}"]:not([data-line])`);
+  const row = code.line && panel.querySelector(`.chip[data-file="${f}"][data-line="${code.line}"]`);
   if (!row) return;
   row.classList.add('active');
   const r = row.getBoundingClientRect(), pr = asideEl.getBoundingClientRect();

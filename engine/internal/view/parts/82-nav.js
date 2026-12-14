@@ -15,11 +15,6 @@ panel.addEventListener('click', ev => {
   if (add) { openSplitMenu(add, dataOf(add.closest('[data-pkg]'), 'data-pkg')); return; }
   const rm = ev.target.closest('.rm');
   if (rm) { removeFromSplit(rm.dataset.rm, rm.dataset.pkg, rm.closest('.row')); return; }
-  const chg = ev.target.closest('.chg');
-  if (chg) {
-    openDiff(chg.dataset.file, +chg.dataset.line || 0, chg.dataset.side);
-    return;
-  }
   const chip = ev.target.closest('.chip');
   if (chip) { openSrc(chip.dataset.file, +chip.dataset.line || 0); return; }
   const more = ev.target.closest('.more');

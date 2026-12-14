@@ -73,9 +73,15 @@
   .tree-file .mark.mod { color: #9a5b17; }
   .tree-num, .tree-n { flex: none; color: var(--muted); font: 12.5px/1.4 ui-monospace, "SF Mono", Menlo, monospace; }
   .tree-num { margin-left: 4px; }
-  /* 模块视图里，属于当前模块的文件：左边一条绿线、名字加粗，一眼知道这个模块改了哪些文件 */
-  .tree-file.mine { box-shadow: inset 3px 0 0 var(--pin); }
-  .tree-file.mine .tree-name { font-weight: 700; }
+  /* 文件行有两种高亮，和图上同一种意思用同一种样子：
+     - 悬停的（hot，移开就没）：绿色。整行浅绿的底色 #e3f1e8，字不加粗，和图上被点亮的模块框、包行是同一套绿
+     - 选中的（mine，持续到换选中）：蓝色，和图上选中的包行同一套。整行浅蓝的底色 #e3ecf7、左侧一条深蓝 #2c5f94 的边线，
+       字加粗成 #1c4f86。同一行既选中又被悬停时显示选中的样子（写在后面，盖过悬停） */
+  .tree-file.hot { background: #e3f1e8; }
+  .tree-file.hot:hover { background: #d3e9dc; }
+  .tree-file.mine { background: #e3ecf7; box-shadow: inset 3px 0 0 #2c5f94; }
+  .tree-file.mine .tree-name { color: #1c4f86; font-weight: 600; }
+  .tree-file.mine:hover { background: #d6e3f3; }
   /* 文件窗口里正开着的那个文件：橙色底，和右栏里原来的写法一样 */
   .tree-file.active { background: var(--changed); }
   .tree-file.active:hover { background: #fde3c8; }

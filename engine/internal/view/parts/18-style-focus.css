@@ -45,7 +45,14 @@
   /* 图和右栏互相指认：鼠标放在一边，另一边对应的包跟着亮。放在暗的、无关的包上也恢复亮度 */
   .focus-group-svg:has(g.hover) { opacity: 1; }
   .focus-group-svg g.hover { opacity: 1; }
-  .focus-group-svg g.hover .focus-item-svg { fill: #1c4f86; font-weight: 600; }
+  /* 悬停左侧文件树的文件时亮起来的包行：整行浅绿的底色加左侧一条深绿色条（两个矩形画在行的最底下，见 99-hover-init.js），文字加深。
+     行里橙色的「有变更」底和蓝色的选中底画在它上面，不会被盖住 */
+  .focus-rowbg-svg, .focus-rowbar-svg { pointer-events: none; }
+  .focus-rowbg-svg { fill: none; }
+  .focus-rowbar-svg { fill: none; }
+  .focus-group-svg g.hover > .focus-rowbg-svg { fill: #d6efe1; }
+  .focus-group-svg g.hover > .focus-rowbar-svg { fill: #1e9e6a; }
+  .focus-group-svg g.hover .focus-item-svg { fill: #0c5a3c; font-weight: 600; }
   .focus-group-svg g.hover .focus-go-glyph-svg { fill: #2c5f94; }
   #panelBody .row.hover { background: #eef4fb; border-radius: 3px; }
   #panelBody .row.hover .name { color: #1c4f86; }
@@ -86,4 +93,5 @@
   .quiet-links .focus-join-svg.lit { opacity: 1; }
   .focus-group-svg.hover .focus-ghead-svg { fill: #d5e3f3; }
   .badge.new { color: #2c5f94; background: #eef4fb; border-color: #c3d6ea; }
-
+  /* 压暗的包行（和它所在的框）被文件树的悬停点亮时要能看清：写在压暗的规则后面 */
+  .focus-group-svg.off:has(g.hover), .focus-group-svg g.off.hover { opacity: 1; }

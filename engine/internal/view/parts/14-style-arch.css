@@ -68,12 +68,13 @@
   .grp-svg.sel rect { fill: #d6e6f7; stroke: #2c5f94; stroke-width: 2.6; }
   .grp-svg.sel .grp-name-svg { fill: #14395e; }
   .grp-svg.sel .grp-sub-svg { fill: #3d6b96; }
-  /* 鼠标放在左侧文件树的一个文件或目录上：包含这些文件的模块框亮起来（绿色描边，见 79-tree.js）。
-     选中了别的模块、这个框变暗时也照常亮，不然看不出来；写在选中的样式后面，和选中同时出现时描边用它 */
-  .grp-svg.tree-hot rect { stroke: var(--pin); stroke-width: 2.6; }
-  .grp-svg.tree-hot .grp-name-svg { fill: #14724c; }
+  /* 悬停左侧文件树的文件时亮起来的模块框：深绿的粗描边，没被选中、也不是「有变更」的框再加一层很浅的绿底，隔着几层也看得出。
+     选中的框保持蓝底（不和选中混淆），有变更的框保持橙底（变更标记不被盖住），图钉是另一套形状 */
+  .grp-svg.tree-hot:not(.sel) > rect:first-of-type { stroke: #14855a; stroke-width: 3.6; filter: drop-shadow(0 0 3px #1e9e6a); }
+  .grp-svg.tree-hot:not(.sel):not(.changed) > rect:first-of-type { fill: #e4f5ea; }
+  .grp-svg.tree-hot .grp-name-svg { fill: #0c5a3c; }
   .grp-svg.dim.tree-hot { opacity: 1; }
-  .loose-svg.tree-hot rect, .island-svg.tree-hot > rect:first-child { stroke: var(--pin); stroke-width: 2.6; }
+  .loose-svg.tree-hot rect, .island-svg.tree-hot > rect:first-child { stroke: #14855a; stroke-width: 3.4; }
   .sel-bar-svg { fill: #2c5f94; }
   .grp-arrow-svg { font-size: 13px; fill: var(--muted); }
   .dep-svg.rev { stroke-dasharray: 3 2; }

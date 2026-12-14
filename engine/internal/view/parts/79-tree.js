@@ -198,15 +198,41 @@ function renderTree() {
   if (treeHoverKey) treeHover(treeHoverKey);
 }
 
-// 属于当前模块的文件行加标记，文件窗口里正开着的文件行高亮。进入别的模块、关掉窗口以后标记跟着变
+// 文件行有两种一直亮着的高亮，样式相同（整行浅色底）：
+// - 选中的（mine）：图上选中的东西的改动文件，用「选中」的样子。范围见下面 markTree
+// - 悬停的（hot）：鼠标放在架构图的模块框、「仓库文件」那一栏，或者模块视图的包行上时，属于它的改动文件。移开就清
+// 文件窗口里正开着的文件行另外用橙色底（active），盖过高亮
+let treeHot = new Set();
 function markTree() {
-  const mine = mode === 'focus' && currentGroup ? new Set(currentGroup.packages || []) : null;
+  // 选中的范围（文件行用「选中」的样子，和图上选中的包行同一套）。
+  // 模块视图：选中了一个包就是这一个包；右栏正在显示两侧的一个框，就是那个模块的包；否则是当前模块（刚进来，或者选的是中间的框）。
+  // 架构图：右栏正在显示哪个模块的详情，就是那个模块；显示的是「仓库文件」时，是不属于任何模块的文件
+  let picked = null;
+  if (mode === 'focus' && currentGroup) {
+    const p = selectedPkg || viewed.pkg;
+    if (p) picked = new Set([p]);
+    else if (viewed.box && viewed.box !== 'mid') {
+      const { key } = parseBoxId(viewed.box);
+      const g = key === OUTSIDE ? null : A.groups.find(x => x.path === key);
+      picked = g ? new Set(g.packages || []) : null;
+    } else picked = new Set(currentGroup.packages || []);
+  } else if (panelGroup === LOOSE) picked = 'loose';
+  else if (panelGroup) picked = new Set(panelGroup.packages || []);
+  const inPick = c => picked === 'loose' ? !c.pkg : !!(c.pkg && picked && picked.has(c.pkg));
   const cur = codePane.classList.contains('on') && code ? code.file : '';
   treeRow.forEach((el, path) => {
     const c = fileChangeMap.get(path);
-    el.classList.toggle('mine', !!(mine && c && mine.has(c.pkg)));
+    el.classList.toggle('mine', !!c && inPick(c));
+    el.classList.toggle('hot', treeHot.has(path));
     el.classList.toggle('active', path === cur);
   });
+}
+// 鼠标在图上指着什么，文件树里对应的文件行就亮：pred 说哪些文件算
+function treeHotWhere(pred) {
+  const next = new Set(fileChanges.filter(pred).map(c => c.path));
+  if (next.size === treeHot.size && [...next].every(p => treeHot.has(p))) return;
+  treeHot = next;
+  markTree();
 }
 
 // 切换展开和收起。窗口够宽时树是占着地方的，宽度变了图要重新适配；窄窗口里树盖在图上，图不动

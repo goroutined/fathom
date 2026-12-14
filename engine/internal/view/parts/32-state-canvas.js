@@ -144,7 +144,7 @@ function curve(x1, y1, x2, y2, bulge) {
 // 右侧的每一块都能折叠。状态按「块的种类」记而不是按包记：
 // 在一个包上把「依赖」折起来，换到别的包多半也不想看。
 // 折叠状态：用户点过的记在这里；没点过的看 DEFAULT_FOLDED。上游、下游两块用的少，默认收起，
-// 右栏第一屏留给本次变更、类型、函数和这个模块的包
+// 右栏第一屏留给类型、函数和这个模块的包
 const foldState = new Map();
 const DEFAULT_FOLDED = new Set(['pkg:rev', 'pkg:deps', 'group:up', 'group:down']);
 const isFolded = id => foldState.has(id) ? foldState.get(id) : DEFAULT_FOLDED.has(id);

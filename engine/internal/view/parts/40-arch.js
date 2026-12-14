@@ -584,7 +584,7 @@ function drawLoose(x) {
   svgText(el, LOOSE_W - 12, 22, 'grp-arrow-svg', '▸', 'end');
 
   const tip = document.createElementNS(NS, 'title');
-  tip.textContent = '这些文件不在任何模块的目录下：README、文档、配置等，不参与代码依赖、不占层。点一下在右栏看它们分布在哪些目录；文件在左侧的文件树里，点文件看 diff';
+  tip.textContent = '这些文件不在任何模块的目录下：README、文档、配置等，不参与代码依赖、不占层。鼠标放在它上面，左侧文件树里这些文件会亮起来；点一下在右栏看说明';
   el.appendChild(tip);
   gBoxes.appendChild(el);
 

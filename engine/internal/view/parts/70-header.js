@@ -13,7 +13,7 @@ const IS_GIT = (DATA.targets || []).length > 0;
 const UMODES = [{ id: 'all', base: '', target: '' }, { id: 'staged', base: '', target: INDEX }, { id: 'unstaged', base: INDEX, target: '' }];
 // 现在比的是三种里的哪一种；是别的组合（分支对分支）就是 null
 const uMode = () => UMODES.find(m => (PARAMS.base || '') === m.base && (PARAMS.target || '') === m.target) || null;
-// 这次比的范围：已暂存 / 未暂存；不是这两种就是空。右栏「本次变更」、页头概览、文件窗口里用
+// 这次比的范围：已暂存 / 未暂存；不是这两种就是空。页头概览、文件窗口里用
 const changeScope = () => PARAMS.target === INDEX ? '已暂存' : PARAMS.base === INDEX ? '未暂存' : '';
 const changeTitle = () => '本次变更' + (changeScope() ? '（' + changeScope() + '）' : '');
 // 文件窗口里一端叫什么：暂存区那一端写「暂存区」，其余照服务端给的名字
