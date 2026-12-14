@@ -68,8 +68,8 @@ function highlight(line, lang) {
   return out;
 }
 // ---------- 文件窗口 ----------
-// 打开文件时地图让位：左边看文件，右边详情列表当目录；关掉地图原样回来。
-// 有文本改动的文件分成两栏并排：左源码右 diff。两栏长度不一样，不做滚动联动
+// 打开文件时地图让位：左边看 diff，右边是这个文件最后的样子，详情列表当目录；关掉地图原样回来。
+// 有文本改动的文件分成两栏并排：左 diff 右源码。两栏长度不一样，不做滚动联动
 // （短的会被长的卡住），改成点 diff 里的行，源码跳到对应行。
 const codePane = document.getElementById('codePane');
 const codeTitle = document.getElementById('codeTitle');
@@ -274,10 +274,17 @@ function gotoSrcLine(n) {
   renderHeads(diffCol.classList.contains('on'));
 }
 
-// 右侧列表当目录：当前打开的文件行（或符号行、符号胶囊）高亮，并滚到可见
+// 右侧列表当目录：当前打开的符号行（或符号胶囊）高亮，并滚到可见；左侧文件树里正开着的文件行也标出来、滚到可见
 function markActive() {
   panel.querySelectorAll('.active').forEach(el => el.classList.remove('active'));
+  if (typeof markTree === 'function') markTree();
   if (!code || !codePane.classList.contains('on')) return;
+  // 文件树收起时不用滚；展开着才把这一行滚进来
+  const trow = treeRow.get(code.file);
+  if (trow && !treeEl.classList.contains('off')) {
+    const r = trow.getBoundingClientRect(), tr = treeEl.getBoundingClientRect();
+    if (r.top < tr.top || r.bottom > tr.bottom - 10) trow.scrollIntoView({ block: 'nearest' });
+  }
   const f = CSS.escape(code.file);
   let row = code.line && panel.querySelector(`.row.chg[data-file="${f}"][data-line="${code.line}"]`);
   if (!row && code.line) row = panel.querySelector(`.chip[data-file="${f}"][data-line="${code.line}"]`);
@@ -290,7 +297,8 @@ function markActive() {
 }
 
 document.getElementById('codeClose').addEventListener('click', () => closeCode());
-document.addEventListener('keydown', ev => { if (ev.key === 'Escape' && codePane.classList.contains('on')) closeCode(); });
+// 输入法正在组字时按的 Esc 是取消候选词，不是关窗口
+document.addEventListener('keydown', ev => { if (ev.key === 'Escape' && !isImeKey(ev) && codePane.classList.contains('on')) closeCode(); });
 
 // diff 和源码两栏的宽度可拖
 let splitDrag = null;
@@ -303,9 +311,9 @@ colSplit.addEventListener('mousedown', ev => {
 });
 window.addEventListener('mousemove', ev => {
   if (!splitDrag) return;
-  // 分隔线左边是源码、右边是 diff，diff 的宽是剩下的那部分
+  // 分隔线左边是 diff、右边是源码，拖动分隔线改的是 diff 的宽度（--diff-w）
   const pct = Math.max(25, Math.min(70, (ev.clientX - splitDrag.left) / splitDrag.width * 100));
-  document.documentElement.style.setProperty('--diff-w', (100 - pct) + '%');
+  document.documentElement.style.setProperty('--diff-w', pct + '%');
 });
 window.addEventListener('mouseup', () => {
   if (!splitDrag) return;

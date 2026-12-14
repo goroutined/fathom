@@ -26,7 +26,12 @@
   .tip { margin: 8px 0 0; color: var(--muted); font-size: 13px; }
   h2 { margin: 26px 0 8px; font-size: 13px; letter-spacing:.8px; text-transform:uppercase; color: var(--muted); }
   ul.recent { list-style:none; margin:0; padding:0; border:1px solid var(--line); border-radius:8px; background:#fff; overflow:hidden; display:flex; flex-wrap:wrap; }
-  ul.recent li { border-right:1px solid var(--line); border-bottom:1px solid var(--line); }
+  ul.recent li { display:flex; align-items:center; border-right:1px solid var(--line); border-bottom:1px solid var(--line); }
+  ul.recent li a { flex: 1 1 auto; min-width: 0; }
+  /* 每一行末尾的「×」：把这个仓库从最近打开里去掉（不删缓存）。点一下就去掉，够大才好点 */
+  ul.recent .forget { flex:none; width: 34px; height: 34px; margin-right: 6px; padding: 0; font-size: 18px; line-height: 1; border: none; background: none; color: var(--muted); }
+  ul.recent .forget:hover { color: #b03a2e; background: #fdecea; }
+
   ul.recent a { display:flex; align-items:baseline; gap:10px; padding: 8px 14px; color:var(--text); text-decoration:none; cursor:pointer; }
   ul.recent a:hover { background:#eef4fb; }
   .name { font-weight:600; white-space:nowrap; }
@@ -64,6 +69,9 @@
   /* 面板头吸顶：列表再长，「打开地图」和「比较：A → B」一直在眼前 */
   .pick-head { position: sticky; top: 0; z-index: 15; display:flex; align-items:center; gap:14px; flex-wrap:wrap; padding: 10px 0; background: var(--bg); border-bottom:1px solid var(--line); }
   .pick-head b { font-size:17px; }
+  /* 「更新远端信息」：跑一次 git fetch，拉取远端分支的情况，对本地没有影响 */
+  .fetch-note { color: var(--muted); font-size: 13.5px; }
+  .fetch-note.err { color: #8a2a20; }
   .pick-head .acts { margin-left:auto; display:flex; align-items:center; gap:12px; min-width:0; }
   .pick-head .acts .desc { color: var(--muted); font-size:13.5px; max-width: 560px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .pick-head a { color:var(--blue); cursor:pointer; font-size:13px; }
@@ -93,6 +101,11 @@
   .sel { background:#eaf1f9; }
   .pseudo { background:#fdfdfc; font-weight:600; }
   .pseudo.sel { background:#eaf1f9; }
+  .pseudo[hidden] { display:none; }
+  /* 两列分支不同时基线列顶上的一句说明（没有共同祖先、取分叉点失败）；分叉点的标记 */
+  .fork-note { margin: 0 0 6px; padding: 6px 10px; border-radius: 6px; font-size: 13.5px; color: #7a5b00; background: #fff7e0; border: 1px solid #ead9a0; }
+  .fork-note[hidden] { display:none; }
+  .flag.fork { background: #e6f4ee; border-color: #9fd4bd; color: #14724c; font-weight: 600; }
   .commit.linked { background:#fdebd8; box-shadow: inset 3px 0 0 var(--orange); }
   .commit.linked .dot { border-color: var(--orange); }
   .commit.twin { background:#fff3e3; }
@@ -142,7 +155,7 @@
   {{if .Repos}}
   <ul class="recent">
     {{range .Repos}}
-    <li><a href="/?pick={{.Path}}" data-path="{{.Path}}"><span class="name">{{.Name}}</span>{{if .Hint}}<span class="hint">{{.Hint}}</span>{{end}}<span class="path">{{.Path}}</span></a></li>
+    <li><a href="/?pick={{.Path}}" data-path="{{.Path}}"><span class="name">{{.Name}}</span>{{if .Hint}}<span class="hint">{{.Hint}}</span>{{end}}<span class="path">{{.Path}}</span></a><button type="button" class="forget" data-path="{{.Path}}" title="从最近打开里去掉，不删缓存" aria-label="从最近打开里去掉，不删缓存">×</button></li>
     {{end}}
   </ul>
   {{else}}<div class="empty">还没有打开过仓库。</div>{{end}}
@@ -152,13 +165,14 @@
       <b id="pickName"></b>
       <span id="pickStatus" class="muted"></span>
       <span class="lang-box">语言 <select id="langSel" class="mini-sel" title="选什么就写进仓库的 .fathom/config.yaml，团队共享。「自动识别」会把识别结果记成 auto"></select></span>
-      <span class="acts"><span class="desc" id="openDesc"></span><button id="openMap">打开地图</button><a id="pickClose">收起</a></span>
+      <span class="acts"><button type="button" class="plain" id="fetchBtn" title="git fetch 一次：拉取远端分支和 tag 的最新情况，不改本地分支和工作区" hidden>更新远端信息</button><span class="fetch-note" id="fetchNote"></span><span class="desc" id="openDesc"></span><button id="openMap">打开地图</button><a id="pickClose">收起</a></span>
     </div>
     <div class="cols">
       <div class="col">
         <div class="col-title">改动之前（基线）</div>
         <div id="baseBranch" title="分支、tag，可以直接输入模糊匹配"></div>
         <div class="list" id="baseList"></div>
+        <div class="fork-note" id="baseNote" hidden></div>
         <button class="more" id="baseMore" hidden>加载更多</button>
       </div>
       <div class="col">
@@ -191,6 +205,9 @@ async function getJSON(url) {
   if (!r.ok) throw new Error((await r.text()).trim());
   return r.json();
 }
+// 输入法正在组字（拼音还没上屏）时按的回车、方向键是给输入法的：回车是把候选词定下来，不是「确定」。
+// 这时事件的 isComposing 为 true（老的浏览器是 keyCode 229），一律不当成页面上的按键处理
+const composing = ev => ev.isComposing || ev.keyCode === 229;
 const qs = extra => { const q = new URLSearchParams({ repo }); if (extra) Object.keys(extra).forEach(k => q.set(k, extra[k])); return q.toString(); };
 
 // ---------- 可输入的下拉：输入时模糊匹配，回车选第一个高亮的 ----------
@@ -248,6 +265,7 @@ function makeCombo(mount, onChange) {
   input.addEventListener('focus', () => { filter(); render(); });
   input.addEventListener('input', () => { filter(); render(); });
   input.addEventListener('keydown', ev => {
+    if (composing(ev)) return;
     if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
       ev.preventDefault(); if (!filtered.length) return;
       hot = ev.key === 'ArrowDown' ? Math.min(hot + 1, filtered.length - 1) : Math.max(hot - 1, 0);
@@ -281,6 +299,7 @@ $('repo').addEventListener('input', () => {
   sugTimer = setTimeout(updateSug, 150);
 });
 $('repo').addEventListener('keydown', ev => {
+  if (composing(ev)) return;
   if ($('sug').hidden) return;
   if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
     ev.preventDefault();
@@ -379,13 +398,13 @@ for (const side of ['base', 'target']) {
     const st = state[side];
     if (!st || st.branch === name) return;
     st.branch = name; st.skip = 0; st.commits = [];
-    // 换分支后原来选的提交多半不在新列表里，改选最新一条；选了工作区的不动
-    if (st.sel && st.sel.kind === 'commit') st.sel = null;
     showLoading('正在读取提交…');
     try { await load(side); } catch (e) { hideLoading(); showError(e.message); return; }
+    // 换了分支，原来选的提交多半不在了：两端的默认值按两列分支是不是一样重设（见 setDefaults）
+    try { await setDefaults(); } catch (e) { hideLoading(); showError(e.message); return; }
     hideLoading();
-    if (!st.sel) st.sel = st.commits[0] ? commitSel(st.commits[0]) : { kind: 'worktree' };
     renderAll();
+    scrollSelection();
   });
 }
 
@@ -425,6 +444,9 @@ async function selectRepo(path, push) {
     (info.changed ? ' · ' + info.changed + ' 个文件未提交' : ' · 工作区干净') + (info.lang ? ' · 语言 ' + info.lang : '');
   $('changedNote').textContent = info.changed ? info.changed + ' 个文件' : '无改动';
   $('pick').hidden = false;
+  // 只有 git 仓库才有远端可更新
+  $('fetchBtn').hidden = !(info.local || info.remote || info.tags);
+  $('fetchNote').textContent = '';
   renderLangSel();
   if (info.langError) {
     // 没有插件认领这个仓库：地图画不出来，把原因和怎么修写清楚，两列也不必展开
@@ -447,13 +469,73 @@ async function selectRepo(path, push) {
     combos[side].set(branch);
     state[side] = { branch, skip: 0, commits: [], sel: null, more: false };
   }
-  // 默认：基线是最近一次提交，目标是工作区。最常见的用法是点一下仓库再点一下打开。
-  state.target.sel = { kind: 'worktree' };
   try { await Promise.all([load('base'), load('target')]); } catch (e) { hideLoading(); showError(e.message); return; }
-  if (!state.base.sel && state.base.commits[0]) state.base.sel = commitSel(state.base.commits[0]);
+  try { await setDefaults(); } catch (e) { hideLoading(); showError(e.message); return; }
   hideLoading();
   renderAll();
+  scrollSelection();
   if (push) history.pushState({ pick: path }, '', '/?pick=' + encodeURIComponent(path));
+}
+
+// 更新远端信息：跑一次 git fetch（不改本地分支和工作区），成功后把两列的分支列表重新拉一遍。
+// 接口回 {ok, fetched}：fetched 是这次收到更新的远端引用数，数不出来时是 null
+$('fetchBtn').addEventListener('click', async () => {
+  const btn = $('fetchBtn'), note = $('fetchNote');
+  btn.disabled = true; btn.textContent = '正在更新…'; note.classList.remove('err'); note.textContent = '';
+  let n = null;
+  try {
+    const r = await fetch('/api/fetch?' + new URLSearchParams({ repo }), { method: 'POST' });
+    if (!r.ok) throw new Error((await r.text()).trim());
+    n = (await r.json()).fetched;
+    await refreshRefs();
+  } catch (e) { note.classList.add('err'); note.textContent = '更新失败：' + e.message; btn.disabled = false; btn.textContent = '更新远端信息'; return; }
+  note.textContent = n == null ? '远端信息已是最新' : '已更新：' + n + ' 个远端引用有更新';
+  btn.disabled = false; btn.textContent = '更新远端信息';
+});
+// fetch 以后分支、tag 可能多了或少了：重读仓库信息，换掉两个下拉的候选，两列的提交列表从第一页重拉，原来选中的还在就保留
+async function refreshRefs() {
+  info = await getJSON('/api/repo?' + new URLSearchParams({ repo }));
+  const items = [
+    ...(info.local || []).map(r => ({ name: r.name, group: '本地分支' })),
+    ...(info.remote || []).map(r => ({ name: r.name, group: '远端分支' })),
+    ...(info.tags || []).map(r => ({ name: r.name, group: 'tag' })),
+  ];
+  for (const side of ['base', 'target']) { combos[side].setItems(items); state[side].skip = 0; }
+  await Promise.all([load('base'), load('target')]);
+  for (const side of ['base', 'target']) {
+    const st = state[side];
+    if (st.sel && st.sel.kind === 'commit' && !st.commits.some(c => c.hash === st.sel.hash)) st.sel = st.commits[0] ? commitSel(st.commits[0]) : { kind: 'worktree' };
+  }
+  renderAll();
+}
+// 两端默认选什么，看两列的分支是不是一样。选仓库以后、任何一列换了分支以后都走这里；之后手动点的提交照常生效。
+// 两列是同一个分支：目标默认是「未提交」（工作区），基线默认是这一列最新的提交，和原来一样。
+// 两列是不同的分支：没有「未提交」可比，目标默认是目标分支最新的一个提交，基线那一列的分支不变、默认选中两个分支的分叉点
+// （两边最后共同的提交，接口是 /api/mergebase），这样比的正好是目标分支自己做的改动。
+// 两个分支没有共同祖先，或者分叉点取不到：基线退回这一列最新的提交，在基线列顶上写一句原因。
+// 分叉点记在 state.base.fork：它不在已经加载的提交里时，基线列最上面单独放一行显示它（见 renderList）
+const sameBranch = () => !!state.base && !!state.target && state.base.branch === state.target.branch;
+const latestSel = side => { const c = state[side].commits[0]; return c ? commitSel(c) : null; };
+async function setDefaults() {
+  state.base.fork = null;
+  $('baseNote').hidden = true;
+  document.querySelector('.pseudo').hidden = !sameBranch();
+  if (sameBranch()) {
+    state.target.sel = { kind: 'worktree' };
+    state.base.sel = latestSel('base');
+    return;
+  }
+  state.target.sel = latestSel('target');
+  state.base.sel = latestSel('base');
+  let note = '';
+  try {
+    const d = await getJSON('/api/mergebase?' + new URLSearchParams({ repo, a: state.base.branch, b: state.target.branch }));
+    if (d && d.hash) {
+      state.base.fork = { hash: d.hash, short: d.short || d.hash.slice(0, 8), subject: d.subject || '', time: d.time || 0, author: '' };
+      state.base.sel = commitSel(state.base.fork);
+    } else note = '这两个分支没有共同祖先，基线先选这一列最新的提交。';
+  } catch (e) { note = '分叉点没有取到（' + e.message + '），基线先选这一列最新的提交。'; }
+  if (note) { $('baseNote').textContent = note; $('baseNote').hidden = false; }
 }
 
 async function load(side) {
@@ -476,11 +558,8 @@ function uModeOf() {
   if (b && b.kind === 'commit' && b.hash === info.head && t && t.kind === 'worktree') return 'all';
   return null;
 }
-// 最近一次提交：仓库信息里的 HEAD。基线那一列换过分支时它的第一条不是 HEAD，这时照样指回 HEAD
-function headSel() {
-  const c = state.base.commits.find(x => x.hash === info.head);
-  return c ? commitSel(c) : { kind: 'commit', hash: info.head, short: info.head.slice(0, 8), subject: '最近一次提交' };
-}
+// 基线那一列最新的提交（两列是同一个分支时它就是最近一次提交）；一列里一条都没有时退回仓库信息里的 HEAD
+function headSel() { return latestSel('base') || { kind: 'commit', hash: info.head, short: info.head.slice(0, 8), subject: '最近一次提交' }; }
 // 「未提交」这一行的三种比法各有各的说法：这一行写的是目标那一端
 const UMODE_TEXT = { all: '工作区 · 磁盘上还没提交的改动', staged: '暂存区 · 已经 git add 的改动', unstaged: '工作区 · add 之后又改的，和没 add 的新文件' };
 
@@ -495,6 +574,14 @@ function renderAll() {
   desc.title = desc.textContent;
   $('openMap').disabled = !l || !r;
 }
+
+// 选中的那一行滚到可见。只在默认值刚换的时候调（选仓库、换分支），平时点一行重画列表不滚
+function scrollSelection() {
+  for (const side of ['base', 'target']) {
+    const r = sideEls(side).list.querySelector('.commit.sel');
+    if (r) r.scrollIntoView({ block: 'nearest' });
+  }
+}
 function labelOf(s) { if (!s) return ''; if (s.kind === 'worktree') return '工作区（含未提交）'; if (s.kind === 'index') return '暂存区（已 git add 的改动）'; return s.short + ' ' + s.subject.slice(0, 36); }
 
 function renderList(side) {
@@ -503,10 +590,10 @@ function renderList(side) {
   const otherHashes = new Set(other.commits.map(c => c.hash));
   const otherSel = other.sel && other.sel.kind === 'commit' ? other.sel.hash : null;
   const el = sideEls(side);
-  el.list.innerHTML = st.commits.map(c => {
-    const sel = st.sel && st.sel.kind === 'commit' && st.sel.hash === c.hash;
-    const linked = c.hash === otherSel;
+  const row = (c, sel, linked, fork) => {
     const flags = [];
+    // 分叉点：列表里的提交是它，或者它是不在列表里、单独放在最上面的那一行
+    if (fork) flags.push('<span class="flag fork">分叉点</span>');
     if (c.head) flags.push('<span class="flag head">HEAD</span>');
     (c.branches || []).forEach(b => flags.push('<span class="flag">' + esc(b) + '</span>'));
     (c.tags || []).forEach(t => flags.push('<span class="flag tag">' + esc(t) + '</span>'));
@@ -516,7 +603,12 @@ function renderList(side) {
       '<span class="subject" title="' + esc(c.subject + ' · ' + c.author) + '">' + esc(c.subject) + '</span>' +
       '<span class="when">' + ago(c.time) + '</span></div>' +
       (flags.length ? '<div class="flags">' + flags.join('') + '</div>' : '') + '</div></div>';
-  }).join('') || '<div class="empty">这个分支没有提交</div>';
+  };
+  // 分叉点不在已经加载的提交里（比较早，还没翻到）：最上面单独放一行，和列表里的提交同一个样子
+  const fork = st.fork && !st.commits.some(c => c.hash === st.fork.hash) ? st.fork : null;
+  const html = st.commits.map(c => row(c, !!(st.sel && st.sel.kind === 'commit' && st.sel.hash === c.hash), c.hash === otherSel, !!(st.fork && st.fork.hash === c.hash))).join('');
+  const forkRow = fork ? row(fork, !!(st.sel && st.sel.kind === 'commit' && st.sel.hash === fork.hash), fork.hash === otherSel, true) : '';
+  el.list.innerHTML = forkRow + html || '<div class="empty">这个分支没有提交</div>';
   el.more.hidden = !st.more;
   const pseudo = document.querySelector('.pseudo[data-side="' + side + '"]');
   // 选了工作区或暂存区，这一行都算选中：三种比法都从「未提交」这一行出
@@ -554,6 +646,17 @@ document.getElementById('openForm').addEventListener('submit', ev => {
   const v = $('repo').value.trim();
   if (v) selectRepo(v, true);
 });
+// 最近打开每一行末尾的「×」：把这个仓库从最近打开里去掉。点一下就去掉，不用系统弹窗；缓存里的快照留着
+document.querySelectorAll('ul.recent .forget').forEach(b => b.addEventListener('click', async ev => {
+  ev.preventDefault();
+  b.disabled = true;
+  try {
+    const r = await fetch('/api/recent/forget?' + new URLSearchParams({ repo: b.dataset.path }), { method: 'POST' });
+    if (!r.ok) throw new Error((await r.text()).trim());
+  } catch (e) { b.disabled = false; showError(e.message); return; }
+  b.closest('li').remove();
+  if (!document.querySelector('ul.recent li')) document.querySelector('ul.recent').outerHTML = '<div class="empty">还没有打开过仓库。</div>';
+}));
 document.querySelectorAll('ul.recent a').forEach(a => a.addEventListener('click', ev => {
   ev.preventDefault();
   $('repo').value = a.dataset.path;
@@ -564,7 +667,8 @@ for (const side of ['base', 'target']) {
   sideEls(side).list.addEventListener('click', ev => {
     const row = ev.target.closest('.commit');
     if (!row) return;
-    const c = state[side].commits.find(x => x.hash === row.dataset.hash);
+    const st = state[side], h = row.dataset.hash;
+    const c = st.commits.find(x => x.hash === h) || (st.fork && st.fork.hash === h ? st.fork : null);
     if (!c) return;
     state[side].sel = commitSel(c);
     renderAll();

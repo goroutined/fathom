@@ -1,5 +1,5 @@
 // ---------- 标题区：首页、仓库、从哪到哪、缓存 ----------
-// 仓库和对比的两端都是 URL 参数。下拉改了就跳 URL，所以任何一个状态都能当书签。
+// 仓库和对比的两端都是 URL 参数：换仓库是页头的下拉，换分支回首页重新选（见下面的「换分支」）。任何一个状态都能当书签。
 const repoPath = DATA.repo || '';
 const PARAMS = DATA.params || { repo: repoPath };
 // 暂存区（git add 过、还没提交的改动）是 base、target 多出来的一个保留值，值写成 index。
@@ -7,9 +7,7 @@ const PARAMS = DATA.params || { repo: repoPath };
 // 已暂存（target=index：最近一次提交到暂存区，也就是将要提交的内容）、未暂存（base=index：暂存区到工作区，含没 add 的新文件）。
 // 仓库里真有一个叫 index 的分支或标签时按那个引用算，这种极少。
 const INDEX = 'index';
-const INDEX_LABEL = '暂存区 · 已 git add 的改动';
-const INDEX_TIP = '暂存区：HEAD 加上已经 git add 的改动，不含没 add 的新文件。想看「将要提交的内容」就把目标选成它；想看「add 之后又改的」就把基线选成它';
-// 不是 git 仓库时没有对比、目标下拉是空的，也就不出暂存区和那三段切换
+// 不是 git 仓库时没有对比（候选里的第一项写着「不是 git 仓库」），页头只写这一句，也不出「未提交」那几个字
 const IS_GIT = (DATA.targets || []).length > 0;
 // 三种比法各自对应的两端
 const UMODES = [{ id: 'all', base: '', target: '' }, { id: 'staged', base: '', target: INDEX }, { id: 'unstaged', base: INDEX, target: '' }];
@@ -60,36 +58,6 @@ function isImeKey(ev) {
   return ev.isComposing || ev.keyCode === 229 || performance.now() - composeEndedAt < 80;
 }
 
-// 「其他…」不用浏览器弹窗：Codex 内置浏览器会把 prompt 拦掉，点了像没点。
-// 改成就地输入：下拉先藏起来，输入框出现在同一位置，回车生效，Esc 取消。
-const inlineInput = document.getElementById('inlineInput');
-function askInline(select, placeholder, current, onDone) {
-  select.style.display = 'none';
-  // 输入框挪到这个下拉旁边，顺序才对：从 [输入框] 到 [目标]
-  select.after(inlineInput);
-  inlineInput.style.display = '';
-  inlineInput.placeholder = placeholder;
-  inlineInput.value = current || '';
-  inlineInput.focus();
-  inlineInput.select();
-  let closed = false;
-  const finish = v => {
-    if (closed) return;
-    closed = true;
-    inlineInput.style.display = 'none';
-    select.style.display = '';
-    // 下拉退回当前值，不然会一直停在「其他…」上
-    select.value = current || '';
-    if (v !== null) onDone(v);
-  };
-  inlineInput.onblur = () => finish(null);
-  inlineInput.onkeydown = ev => {
-    if (isImeKey(ev)) return;
-    if (ev.key === 'Enter') { ev.preventDefault(); finish(inlineInput.value.trim() || null); }
-    if (ev.key === 'Escape') { ev.preventDefault(); finish(null); }
-  };
-}
-
 const repoSel = document.getElementById('repoSel');
 (DATA.repos || []).forEach(rp => repoSel.add(new Option(rp.name, rp.path, false, rp.current)));
 repoSel.addEventListener('change', () => {
@@ -99,55 +67,28 @@ repoSel.addEventListener('change', () => {
   go({ repo: v, base: null, target: null });
 });
 
-// 填一个「从 / 到」下拉：候选、当前值、末尾的「其他…」。当前值不在候选里就补一项。
-function fillSelect(sel, entries, cur, onOther) {
-  let listed = false;
-  // git 仓库的两个下拉里都有「暂存区」一项，排在第一项（默认值）后面；服务端已经列了就不重复加
-  const list = (entries || []).slice();
-  if (IS_GIT && list.length && !list.some(e => e.ref === INDEX)) list.splice(1, 0, { ref: INDEX, label: INDEX_LABEL });
-  list.forEach(e => {
-    if (e.ref === cur) listed = true;
-    const opt = new Option(e.label, e.ref);
-    if (e.ref === INDEX) opt.title = INDEX_TIP;
-    sel.add(opt);
-  });
-  // 手选的 commit 是 40 位哈希，标签用前 8 位
-  if (cur && !listed) sel.add(new Option(/^[0-9a-f]{40}$/.test(cur) ? cur.slice(0, 8) : cur, cur));
-  sel.value = cur || '';
-  sel.add(new Option('其他…', '__other__'));
-  sel.addEventListener('change', () => {
-    const v = sel.value;
-    if (v === '__other__') { askInline(sel, '分支、tag、commit 都行', cur, onOther); return; }
-    if (v !== cur) go(sel === baseSel ? { base: v || null } : { target: v || null });
-  });
-}
-const baseSel = document.getElementById('baseSel');
-const targetSel = document.getElementById('targetSel');
-fillSelect(baseSel, DATA.refs, PARAMS.base || '', r => go({ base: r }));
-fillSelect(targetSel, DATA.targets, PARAMS.target || '', r => go({ target: r }));
-// 两个下拉的提示里说清三种比法
-const threeWays = '没提交的改动有三种比法：全部（最近一次提交 → 工作区）、已暂存（目标选「暂存区」）、未暂存（基线选「暂存区」）。';
-// 不是 git 仓库时提示照旧不动
-if (IS_GIT) {
-  baseSel.title = '基线：改动之前的版本。' + threeWays;
-  targetSel.title = '目标：改动之后的版本。' + threeWays;
-}
-// 对比那一行上的三段切换：点哪一段就把两端设成那种比法。换了端是整页跳转，所以高亮只在打开时算一次
+// 对比的两端是静态文字（见 22-body.html 的 cmpText）：写清现在比的是哪两个版本，末尾是「换分支」按钮。
+// 原来这里是两个下拉和一排三段切换，信息太少，用户基本用不到：换分支改成回首页重新选
+const cmpText = document.getElementById('cmpText');
+// 文字取现成的 compareText（「比较：A → B」，服务端按两端写的人话），前面的「比较：」去掉，旁边已经有「对比」两个字；
+// 不是 git 仓库时它没有，退回候选里的第一项
+const refLabel = (list, cur) => ((list || []).find(e => e.ref === (cur || '')) || {}).label || '';
+const cmpLine = (DATA.compare && DATA.compare.text) || '';
+const cmpFallback = IS_GIT ? refLabel(DATA.refs, PARAMS.base || '') + ' → ' + refLabel(DATA.targets, PARAMS.target || '') : (refLabel(DATA.refs, '') || '没有对比');
+cmpText.textContent = (cmpLine || cmpFallback).replace(/^比较：/, '');
+const threeWays = '没提交的改动有三种比法：全部（最近一次提交 → 工作区）、已暂存（目标选「暂存区」）、未暂存（基线选「暂存区」）。换一种比法点「换分支」，回首页重新选。';
+cmpText.title = ((DATA.compare && DATA.compare.tip) ? DATA.compare.tip + '\n' : '') + (IS_GIT ? threeWays : '');
+// 比的是没提交的改动时，后面写明是三种里的哪一种；别的组合（分支对分支）不出这几个字
 const umodeEl = document.getElementById('uncommitted');
-if (IS_GIT) {
+if (IS_GIT && uMode()) {
   umodeEl.hidden = false;
-  // 页面上有三段切换：窄窗口里给两个下拉限宽，别把它挤到单独一行去（见样式表）
-  document.body.classList.add('with-umodes');
-  umodeEl.querySelectorAll('.seg-btn').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const m = UMODES.find(x => x.id === btn.dataset.umode);
-      if (m && (!uMode() || uMode().id !== m.id)) go({ base: m.base || null, target: m.target || null });
-    });
-  });
-  const m = uMode();
-  if (m) umodeEl.querySelector(`.seg-btn[data-umode="${m.id}"]`).classList.add('on');
+  document.getElementById('umodeName').textContent = { all: '全部', staged: '已暂存', unstaged: '未暂存' }[uMode().id];
 }
-
+// 换分支：回首页，打开这个仓库的对比选择（/?pick=仓库路径）
+document.getElementById('pickBtn').addEventListener('click', () => {
+  showLoading('正在回首页…');
+  setTimeout(() => { location.href = '/?pick=' + encodeURIComponent(repoPath); }, 50);
+});
 const cacheInfo = document.getElementById('cacheInfo');
 if (DATA.cache && DATA.cache.path) {
   cacheInfo.textContent = '缓存 ' + DATA.cache.size;
@@ -227,8 +168,7 @@ function buildSum() {
   }
 }
 buildSum();
-// 谁跟谁比不在这里写：两个下拉框就是答案；HEAD、分叉点是什么放在目标下拉框的悬停提示里
-if (DATA.compare && DATA.compare.text) targetSel.title = '目标：改动之后的版本。' + DATA.compare.text + (IS_GIT ? ' ' + threeWays : '');
+// 谁跟谁比写在上面那行静态文字里（cmpText）；HEAD、分叉点是什么放在它的悬停提示里
 const summaryEl = document.getElementById('summary');
 // 页头第二行、面包屑右边的当前页信息：架构页是整张图的规模和变更，模块视图是当前模块的规模和上下依赖
 function renderSummary() {

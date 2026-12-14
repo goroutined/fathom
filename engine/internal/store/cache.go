@@ -75,6 +75,10 @@ func Forget(root string) error {
 	if err != nil {
 		return err
 	}
+	// 本来就没有这一条：不为了删一条不存在的记录去动登记文件
+	if _, ok := m[RepoKey(root)]; !ok {
+		return nil
+	}
 	delete(m, RepoKey(root))
 	return writeRepos(m)
 }

@@ -12,6 +12,7 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -65,6 +66,9 @@ type Server struct {
 	mu      sync.Mutex
 	locks   map[string]*sync.Mutex      // 每个仓库一把锁：同一个仓库同时只索引一次
 	loaders map[string]*snapshot.Loader // 每个仓库一个加载器，锁里面建
+	// 正在更新远端信息的仓库。它只写远端跟踪分支，和索引互不影响，所以不占上面的仓库锁；
+	// 单独记一笔只是为了让同一次更新不要被重复点出来两次。
+	fetching map[string]bool
 }
 
 // New 用指定的语言插件建服务。
@@ -78,6 +82,7 @@ func New(pick PluginPicker) *Server {
 		BandCount: 5,
 		locks:     map[string]*sync.Mutex{},
 		loaders:   map[string]*snapshot.Loader{},
+		fetching:  map[string]bool{},
 	}
 }
 
@@ -90,14 +95,26 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/arch", s.archJSON)
 	mux.HandleFunc("/api/repo", s.repoInfo)
 	mux.HandleFunc("/api/log", s.log)
+	mux.HandleFunc("/api/mergebase", s.mergeBase)
 	mux.HandleFunc("/api/listdir", s.listdir)
 	mux.HandleFunc("/api/config", s.config)
+	mux.HandleFunc("/api/fetch", s.fetchRemote)
+	mux.HandleFunc("/api/recent/forget", s.forgetRecent)
 	mux.HandleFunc("/api/version", s.version)
 	mux.HandleFunc("/", s.page)
 	return mux
 }
 
 // repoOf 解析请求里的 repo 参数，没带就用默认仓库。
+// repoParam 读请求里必须带的 repo 参数。和 repoOf 不同，缺了就是缺了，不拿默认仓库顶上：
+// 「更新哪个仓库的远端信息」「把哪个仓库从最近打开里去掉」必须说清楚是哪一个。
+func (s *Server) repoParam(r *http.Request) (string, error) {
+	if r.URL.Query().Get("repo") == "" {
+		return "", fmt.Errorf("缺少 repo 参数")
+	}
+	return s.repoOf(r)
+}
+
 func (s *Server) repoOf(r *http.Request) (string, error) {
 	p := r.URL.Query().Get("repo")
 	if p == "" {
@@ -811,6 +828,49 @@ func (s *Server) repoInfo(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, in)
 }
 
+// mergeBase 求两个版本的分叉点，也就是它们最近的公共祖先。首页上两边不一致时，右侧选最新的提交、左侧默认选它。
+//
+// GET /api/mergebase?repo=<路径>&a=<引用>&b=<引用>。a、b 可以是分支名、tag、提交哈希。
+// 返回 {"hash":…,"short":…,"subject":…,"time":…}，time 是提交时间（unix 秒），和 /api/log 里一样。
+// 两个版本没有共同的祖先时返回 {"hash":""}。引用不存在回 400，说法和「没有叫 xxx 的提交、分支或标签」一致。
+func (s *Server) mergeBase(w http.ResponseWriter, r *http.Request) {
+	abs, err := s.repoOf(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	q := r.URL.Query()
+	if q.Get("a") == "" || q.Get("b") == "" {
+		http.Error(w, "缺少 a 或 b 参数", http.StatusBadRequest)
+		return
+	}
+	// 先说清楚是不是 git 仓库，不然报出来的是 git 解析引用失败的原话
+	if _, err := git.Resolve(abs, "HEAD"); err != nil {
+		http.Error(w, "不是 git 仓库，没有提交记录", http.StatusBadRequest)
+		return
+	}
+	info, found, err := git.MergeBaseInfo(abs, q.Get("a"), q.Get("b"))
+	if err != nil {
+		var unknown *git.UnknownRefError
+		if errors.As(err, &unknown) {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+		} else {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+		}
+		return
+	}
+	if !found {
+		writeJSON(w, map[string]any{"hash": ""})
+		return
+	}
+	writeJSON(w, map[string]any{
+		"hash":    info.Hash,
+		"short":   info.Short,
+		"subject": info.Subject,
+		"time":    info.Time,
+	})
+}
+
 // log 按 ref 分页列提交，每条带上 HEAD、所在分支、tag 标记，首页两列共用。
 func (s *Server) log(w http.ResponseWriter, r *http.Request) {
 	abs, err := s.repoOf(r)
@@ -927,6 +987,77 @@ func (s *Server) listdir(w http.ResponseWriter, r *http.Request) {
 func isRepoDir(dir string) bool {
 	_, err := os.Stat(filepath.Join(dir, ".git"))
 	return err == nil
+}
+
+// fetchRemote 更新一个仓库的远端信息：跑一次 git fetch，然后页面重新拉分支列表。
+//
+// POST /api/fetch?repo=<路径>。成功返回 {"ok":true,"fetched":<收到更新的远端分支数或 null>}。
+// 失败回一段能看懂的文字：不是 git 仓库、没配远端回 400；连不上、没有凭据、超时回 500。
+// 它只挪动远端跟踪分支，不写快照库，所以不占仓库的索引锁。
+func (s *Server) fetchRemote(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "只支持 POST", http.StatusMethodNotAllowed)
+		return
+	}
+	abs, err := s.repoParam(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	// 同一个仓库正在更新时不再起一次：按钮连点两下不该拉两遍
+	s.mu.Lock()
+	if s.fetching[abs] {
+		s.mu.Unlock()
+		http.Error(w, "这个仓库正在更新远端信息，等它完成再试", http.StatusConflict)
+		return
+	}
+	s.fetching[abs] = true
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		delete(s.fetching, abs)
+		s.mu.Unlock()
+	}()
+
+	n, counted, err := git.Fetch(abs)
+	if err != nil {
+		var notFetchable *git.NotFetchableError
+		if errors.As(err, &notFetchable) {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+		} else {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+		}
+		return
+	}
+	res := struct {
+		Ok      bool `json:"ok"`
+		Fetched *int `json:"fetched"`
+	}{Ok: true}
+	if counted {
+		res.Fetched = &n
+	}
+	writeJSON(w, res)
+}
+
+// forgetRecent 把一个仓库从「最近打开」里去掉。
+//
+// POST /api/recent/forget?repo=<路径>。只删最近打开里的这一条，缓存里的快照留着，
+// 下次打开这个仓库不用重新索引，它会重新出现在最近打开里。本来就没有这一条也算成功。
+func (s *Server) forgetRecent(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "只支持 POST", http.StatusMethodNotAllowed)
+		return
+	}
+	abs, err := s.repoParam(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if err := store.Forget(abs); err != nil {
+		http.Error(w, "从最近打开里去掉失败: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, map[string]any{"ok": true})
 }
 
 // config 保存首页「存为默认」选的语言，写进仓库的 .fathom/config.yaml。

@@ -584,7 +584,7 @@ function drawLoose(x) {
   svgText(el, LOOSE_W - 12, 22, 'grp-arrow-svg', '▸', 'end');
 
   const tip = document.createElementNS(NS, 'title');
-  tip.textContent = '这些文件不在任何模块的目录下：README、文档、配置等，不参与代码依赖、不占层。点一下在右栏列出它们，点文件看 diff';
+  tip.textContent = '这些文件不在任何模块的目录下：README、文档、配置等，不参与代码依赖、不占层。点一下在右栏看它们分布在哪些目录；文件在左侧的文件树里，点文件看 diff';
   el.appendChild(tip);
   gBoxes.appendChild(el);
 
@@ -735,11 +735,13 @@ function render() {
   // 只改文字那一格：这一行的最右边挂着说明书的问号，不能整行重写
   document.getElementById('hintText').textContent = (mode === 'focus'
     ? '操作：单击选中 · 双击上下游的框进它的视图 · ↗ 跳到对应模块'
-    : '操作：单击选中模块 · 双击进它的视图 · 点空白取消选中') + ' · 滚轮缩放 · 拖拽平移 · 右侧点文件或符号看代码 · 详情里点 ＋ 把包加进分组';
+    : '操作：单击选中模块 · 双击进它的视图 · 点空白取消选中') + ' · 滚轮缩放 · 拖拽平移 · 左侧点文件、右侧点符号看代码 · 详情里点 ＋ 把包加进分组';
   // 先同步历史再画面包屑：来路是同步历史时才算出来的
   if (!restoring) syncHistory();
   renderCrumb();
   renderSummary();
   syncGroupTools();
+  // 左侧文件树：换页面、重画图以后，树上属于当前模块的标记和图上的悬停高亮要跟着重算
+  renderTree();
 }
 

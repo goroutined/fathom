@@ -39,6 +39,7 @@ var pageParts = []string{
 	"14-style-arch.css",   // 架构图：层带、模块框、线、图钉、来源线
 	"16-style-rows.css",   // 右栏的包行、符号胶囊
 	"18-style-focus.css",  // 模块视图：三列、线、接点
+	"19-style-tree.css",   // 左侧文件树：改动的文件按目录排
 	"20-style-code.css",   // 文件窗口、diff、语法高亮
 	"21-style-manual.css", // 说明书：问号、弹框、标签栏、正文
 	"22-body.html",        // 页头和主体的骨架，到主脚本之前
@@ -55,6 +56,7 @@ var pageParts = []string{
 	"72-anno.js",          // 标注保存
 	"74-resize.js",        // 右栏宽度拖拽
 	"75-manual.js",        // 说明书：问号打开、按标签定位、焦点和关闭
+	"79-tree.js",          // 左侧文件树：列改动的文件、记忆展开和宽度、悬停时亮模块
 	"80-code.js",          // 语法高亮、文件窗口
 	"82-nav.js",           // 右栏里点一下之后图怎么动、进模块视图
 	"90-split.js",         // 自定义分组

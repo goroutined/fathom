@@ -36,6 +36,8 @@ const changedPkg = new Map();
 // 文件级变更：git 说哪些文件动了。符号级只看结构（增删符号、换文件），
 // 改函数体这种在图上没有痕迹，但对 review 来说恰恰是最常见的改动，两层要合起来看。
 const fileChanges = DATA.changes || [];
+// 文件路径 → 这一条改动。左侧文件树按路径找文件（见 79-tree.js）
+const fileChangeMap = new Map(fileChanges.map(c => [c.path, c]));
 const filesByPkg = new Map();
 fileChanges.forEach(c => {
   if (!c.pkg) return;

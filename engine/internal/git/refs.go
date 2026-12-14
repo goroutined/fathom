@@ -19,15 +19,19 @@ func LocalRefs(root string) ([]Ref, error) {
 
 // RemoteRefs 列出远端分支，去掉 origin/HEAD 这种指针。
 func RemoteRefs(root string) ([]Ref, error) {
-	all, err := refs(root, "refs/remotes", "%(objectname)%00%(refname:short)")
+	// 用完整的引用名再自己截短：%(refname:short) 会把 refs/remotes/origin/HEAD 缩成「origin」，
+	// 看着像一个分支，按「以 /HEAD 结尾」也筛不掉
+	all, err := refs(root, "refs/remotes", "%(objectname)%00%(refname)")
 	if err != nil {
 		return nil, err
 	}
 	out := all[:0]
 	for _, r := range all {
-		if !strings.HasSuffix(r.Name, "/HEAD") {
-			out = append(out, r)
+		if strings.HasSuffix(r.Name, "/HEAD") {
+			continue
 		}
+		r.Name = strings.TrimPrefix(r.Name, "refs/remotes/")
+		out = append(out, r)
 	}
 	return out, nil
 }

@@ -1,0 +1,93 @@
+  /* 左侧文件树：这次对比里改动的文件，按目录排。所有页面都在；点文件开文件窗口（见 79-tree.js）。
+     展开时宽度是 --tree-w（能拖），收起时只留一条窄栏，上面是展开按钮和改动文件数 */
+  #tree {
+    flex: none; display: flex; flex-direction: column; min-width: 0;
+    width: var(--tree-w, 300px); background: var(--panel); border-right: 1px solid var(--line);
+    overflow: hidden;
+  }
+  #tree.off { width: 44px; }
+  #treeResize {
+    width: 5px; flex: none; cursor: col-resize;
+    background: transparent; margin-left: -2px; margin-right: -2px; z-index: 5;
+    transition: background .15s;
+  }
+  #treeResize[hidden] { display: none; }
+  #treeResize:hover { background: #b9d0ea; }
+  .tree-head {
+    flex: none; display: flex; align-items: center; gap: 6px; padding: 10px 8px 8px 12px;
+    border-bottom: 1px solid var(--line);
+    font-size: 14px; font-weight: 600; white-space: nowrap;
+  }
+  .tree-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .tree-title small { color: var(--muted); font-weight: 400; }
+  /* 收起、展开的按钮：一个足够大的方块，符号和文字都能点 */
+  .tree-toggle {
+    flex: none; width: 32px; height: 32px; padding: 0; border: 1px solid #b7c2cf; border-radius: 6px;
+    background: #fff; color: #2c5f94; font: 600 16px/1 -apple-system, "PingFang SC", system-ui, sans-serif; cursor: pointer;
+  }
+  .tree-toggle:hover { border-color: #2c5f94; background: #eef4fb; }
+  /* 收起时的窄栏：展开按钮在最上面，下面竖着写改动文件数；没有改动写「没有改动」 */
+  #tree.off .tree-head { flex-direction: column; gap: 8px; padding: 8px 6px; border-bottom: none; }
+  #tree.off .tree-title { flex: none; writing-mode: vertical-rl; color: var(--muted); font-weight: 500; font-size: 13px; }
+  /* 展开时头部下面的查找框：输入即过滤，右边是「匹配 N 个，共 M 个」和清空按钮；正则写错了在下面提示一句 */
+  .tree-find { flex: none; display: flex; align-items: center; gap: 6px; padding: 8px 8px 6px 10px; border-bottom: 1px solid var(--line); }
+  #tree.off .tree-find, #tree.off .tree-find-warn { display: none; }
+  .tree-find input {
+    flex: 1 1 auto; min-width: 0; font: 14px/1.4 -apple-system, "PingFang SC", system-ui, sans-serif; padding: 6px 8px; min-height: 34px;
+    border: 1px solid #b7c2cf; border-radius: 6px; background: #fff; color: var(--text); outline: none;
+  }
+  .tree-find input:focus { border-color: #2c5f94; }
+  .tree-find-n { flex: none; color: var(--muted); font-size: 12.5px; white-space: nowrap; }
+  .tree-find-x { flex: none; width: 30px; height: 30px; padding: 0; border: none; border-radius: 5px; background: none; color: var(--muted); font-size: 18px; line-height: 1; cursor: pointer; }
+  .tree-find-x:hover { background: #fdecea; color: #b03a2e; }
+  .tree-find-x[hidden] { display: none; }
+  /* 查找框下面的一行两段：保留匹配的 / 去掉匹配的。选中的一段实心 */
+  .tree-mode { flex: none; display: flex; padding: 6px 10px 0; }
+  .tree-mode button {
+    flex: 1 1 0; min-height: 32px; font: 13px/1.3 -apple-system, "PingFang SC", system-ui, sans-serif; color: #4a5568; background: #fff;
+    border: 1px solid #c9d4e0; padding: 4px 8px; cursor: pointer; margin-left: -1px;
+  }
+  .tree-mode button:first-child { border-radius: 6px 0 0 6px; margin-left: 0; }
+  .tree-mode button:last-child { border-radius: 0 6px 6px 0; }
+  .tree-mode button:hover { background: #eef4fb; border-color: #2c5f94; position: relative; z-index: 1; }
+  .tree-mode button.on { background: #2c5f94; border-color: #2c5f94; color: #fff; font-weight: 600; }
+  #tree.off .tree-mode { display: none; }
+  .tree-find-warn { flex: none; padding: 4px 10px; font-size: 12.5px; color: #7a5b00; background: #fff7e0; border-bottom: 1px solid var(--line); }
+  .tree-find-warn[hidden] { display: none; }
+  .tree-name mark { background: #fff0b3; color: inherit; border-radius: 2px; padding: 0 1px; }
+  .tree-body { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 6px 6px 24px 4px; font-size: 14px; line-height: 1.5; }
+  .tree-empty { padding: 10px 8px; color: var(--muted); }
+  /* 目录行和文件行。缩进按它所在的深度（--d），一行放不下时名字截成省略号，增删行数始终露在右边 */
+  .tree-dir, .tree-file {
+    display: flex; align-items: center; gap: 6px; min-height: 30px; padding: 2px 6px 2px calc(4px + var(--d, 0) * 14px);
+    border-radius: 5px; cursor: pointer; user-select: none;
+  }
+  .tree-dir:hover, .tree-file:hover { background: #eef4fb; }
+  .tree-caret { flex: none; width: 14px; color: #6b7a8c; font-size: 11px; text-align: center; }
+  .tree-file .tree-caret { color: transparent; }
+  .tree-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tree-dir .tree-name { font-weight: 600; }
+  .tree-file .mark { flex: none; width: 12px; font-family: ui-monospace, monospace; }
+  .tree-file .mark.add { color: #2c7a3f; }
+  .tree-file .mark.del { color: #b03a2e; }
+  .tree-file .mark.mod { color: #9a5b17; }
+  .tree-num, .tree-n { flex: none; color: var(--muted); font: 12.5px/1.4 ui-monospace, "SF Mono", Menlo, monospace; }
+  .tree-num { margin-left: 4px; }
+  /* 模块视图里，属于当前模块的文件：左边一条绿线、名字加粗，一眼知道这个模块改了哪些文件 */
+  .tree-file.mine { box-shadow: inset 3px 0 0 var(--pin); }
+  .tree-file.mine .tree-name { font-weight: 700; }
+  /* 文件窗口里正开着的那个文件：橙色底，和右栏里原来的写法一样 */
+  .tree-file.active { background: var(--changed); }
+  .tree-file.active:hover { background: #fde3c8; }
+  /* 窗口窄于 1000 像素：文件树（展开的和收起的窄栏）都盖在图上面，不占地方。窄屏里图本来就只剩一条，
+     再让出窄栏的 44 像素，右栏就把图挤成 0 宽、整页还会多出一条横向滚动条 */
+  @media (max-width: 999px) {
+    main { position: relative; }
+    #tree { position: absolute; left: 0; top: 0; bottom: 0; z-index: 12; max-width: 85vw; }
+    #tree:not(.off) { box-shadow: 4px 0 18px rgba(0, 0, 0, .12); }
+    #treeResize { display: none; }
+    /* 文件窗口开着时，收起的窄栏不再盖在窗口上，回到正常的位置占着一行（窗口里左边是 diff，盖住一条就看不全）。
+       这时右栏最多占到「窗口宽度减去窄栏和 160 像素」，很窄的屏幕上把地方让给文件窗口 */
+    body.viewing-code #tree.off { position: static; }
+    body.viewing-code aside { max-width: calc(100vw - 205px); }
+  }

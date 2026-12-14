@@ -7,16 +7,13 @@
     <button id="homeLink" class="hdr-btn" type="button" title="回到首页，换一个仓库">换仓库</button>
     <select id="repoSel" class="hdr-sel" title="最近打开的仓库，选一个就切过去"></select>
     <span id="branchTag" class="hdr-branch" title="当前检出的分支" hidden></span>
+    <!-- 对比的两端是静态文字：这排下拉信息太少，换分支改成回首页重新选（见 70-header.js） -->
     <span class="hdr-label">对比</span>
-    <span class="cmp">从</span>
-    <select id="baseSel" class="hdr-sel" title="基线：改动之前的版本"></select>
-    <span class="cmp">到</span>
-    <select id="targetSel" class="hdr-sel" title="目标：改动之后的版本"></select>
-    <!-- 没提交的改动的三种比法：点哪一段就把两端设成那种。不是 git 仓库时不出（见 70-header.js） -->
+    <span id="cmpText" class="cmp-text"></span>
     <span id="uncommitted" class="seg" hidden>
-      <span class="seg-label">未提交</span><button type="button" class="seg-btn" data-umode="all" title="全部未提交：最近一次提交 → 工作区，add 过的和没 add 的都在里面">全部</button><button type="button" class="seg-btn" data-umode="staged" title="已暂存：最近一次提交 → 暂存区，也就是将要提交的内容">已暂存</button><button type="button" class="seg-btn" data-umode="unstaged" title="未暂存：暂存区 → 工作区，add 之后又改的，和还没 add 的新文件">未暂存</button><button type="button" class="ask-btn" data-manual="未提交的改动" aria-label="未提交的改动怎么比：打开使用说明" title="这三种分别比的是什么？点开说明">?</button>
+      <span class="seg-label">未提交</span><span id="umodeName" class="seg-name"></span><button type="button" class="ask-btn" data-manual="未提交的改动" aria-label="未提交的改动怎么比：打开使用说明" title="这三种分别比的是什么？点开说明">?</button>
     </span>
-    <input id="inlineInput" class="inline-input" style="display:none">
+    <button id="pickBtn" class="hdr-btn" type="button" title="回到首页，重新选这个仓库的分支和对比的两端">换分支</button>
     <span class="hdr-tail">
     <span id="cacheInfo" class="cache"></span>
     <!-- 常驻的说明书入口：所有页面都在，点开说明书停在第一个标签（data-manual 留空就是第一个）。挨着最右边，不随内容变。
@@ -50,20 +47,22 @@
   </div>
 </header>
 <main>
+  <nav id="tree" class="off" aria-label="改动的文件"></nav>
+  <div id="treeResize" title="拖动调整宽度" hidden></div>
   <section id="codePane" class="code-pane">
     <div class="code-head">
       <span id="codeTitle"></span>
       <button id="codeClose" aria-label="关闭" title="关闭（Esc），地图回来">×</button>
     </div>
     <div class="code-cols">
-      <div class="code-col on">
-        <div class="col-head" id="srcHead"></div>
-        <pre class="col-body" id="srcBody"></pre>
-      </div>
-      <div id="colSplit" title="拖动调整两栏宽度"></div>
       <div id="diffCol" class="code-col diff">
         <div class="col-head" id="diffHead"></div>
         <pre class="col-body" id="diffBody"></pre>
+      </div>
+      <div id="colSplit" title="拖动调整两栏宽度"></div>
+      <div class="code-col on">
+        <div class="col-head" id="srcHead"></div>
+        <pre class="col-body" id="srcBody"></pre>
       </div>
     </div>
   </section>

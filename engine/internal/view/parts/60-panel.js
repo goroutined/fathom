@@ -119,7 +119,13 @@ function showPkg(p) {
 
   // 顺序：本次变更 → 类型 → 函数 → 上游 → 下游。
   // 文件级在前（git 看到的所有改动），符号级在后（结构上增删了什么）
-  if (fs.length || d) html += changeBlock(fs, d);
+  // 文件行不在这里列了：这次对比的全部文件在左侧文件树里（见 79-tree.js），这里只留符号行。
+  // 一个符号都没增删、只是改了函数体这种，这里就没有可列的，提一句去哪里找文件
+  if (fs.length || d) {
+    const changes = changeBlock(fs, d);
+    html += changes;
+    if (!changes && fs.length) html += `<div class="note">${fs.length} 个文件有改动，列在左侧的文件树里，点文件看 diff。</div>`;
+  }
 
   html += typeSection(syms);
 
@@ -197,14 +203,10 @@ function typeSection(syms) {
   return sec('pkg:type', `类型和方法`, `${types.length} 个类型 · ${methods.length} 个方法`, inner, 'plain', 'sym');
 }
 
-// 本次变更块：文件行点开看整个文件的 diff；符号行点开滚到该符号所在的 hunk。
-// 删除的符号行号是旧版本的，用 side=old 去旧版本那一侧找。
+// 本次变更块：只列符号行，点开滚到该符号所在的 hunk。文件行原来也在这里，现在全部在左侧文件树里（见 79-tree.js）。
+// 删除的符号行号是旧版本的，用 side=old 去旧版本那一侧找。没有符号行就返回空，这块不出。
 function changeBlock(fs, d) {
   let inner = '';
-  if (fs.length) {
-    inner += `<div class="sub-head">文件 · ${fs.length}</div>`;
-    fs.slice().sort((a, b) => a.path.localeCompare(b.path)).forEach(c => { inner += fileChangeRow(c); });
-  }
   const rows = [];
   // Go 的空切片序列化出来是 null，不能直接 forEach
   // 包节点自己的增删不列：新包这件事由文件和符号已经说清楚了
@@ -214,6 +216,7 @@ function changeBlock(fs, d) {
   push(d && d.Added, 'add', '+', 'new');
   push(d && d.Modified, 'mod', '~', 'new');
   push(d && d.Removed, 'del', '−', 'old');
+  if (!rows.length) return '';
   if (rows.length) {
     inner += `<div class="sub-head">符号 · ${rows.length}</div>`;
     rows.forEach(([cls, mark, x, side]) => {
@@ -221,23 +224,11 @@ function changeBlock(fs, d) {
       inner += `<div class="row chg" data-file="${esc(pos.file || '')}" data-line="${pos.line || 0}" data-side="${side}" title="${esc(chgNote(x) || '点开看 diff')}" ><span class="mark ${cls}">${mark}</span><span class="kind sym">${esc(KIND_CN[x.Node.kind] || x.Node.kind)}</span><span class="name">${esc(x.Node.recv ? x.Node.recv + '.' + x.Node.name : x.Node.name)}</span><span class="note">${esc(chgNote(x))}</span></div>`;
     });
   }
-  return blk(changeTitle(), `${fs.length} 个文件 · ${rows.length} 个符号`, inner, true, 'file', 'pkg:changes');
+  return blk(changeTitle(), `${rows.length} 个符号`, inner, true, 'file', 'pkg:changes');
 }
 
-// 「本次变更」里的一行文件：点开看整个文件的 diff。包的详情和「仓库文件」共用。
-// 删除的文件带着 side=old：新版本里它已经没有了，源码那一栏读基线版本
-// name 不给就是文件名；「仓库文件」里同一个目录下会有同名文件，那里给的是去掉目录头以后的路径
-function fileChangeRow(c, name) {
-  const mark = c.status === 'A' ? ['add', '+'] : c.status === 'D' ? ['del', '−'] : ['mod', '~'];
-  const num = c.add < 0 ? '二进制'
-    : c.status === 'A' ? `+${c.add}`
-    : c.status === 'D' ? `−${c.del}`
-    : `+${c.add} −${c.del}`;
-  const tip = c.status === 'D' ? '点开看 diff，源码显示的是删除之前的版本' : '点开看 diff';
-  return `<div class="row chg" data-file="${esc(c.path)}"${c.status === 'D' ? ' data-side="old"' : ''} title="${esc(c.path)} · ${tip}"><span class="mark ${mark[0]}">${mark[1]}</span><span class="kind file">文件</span><span class="name">${name || esc(baseName(c.path))}</span><span class="note">${num}</span></div>`;
-}
-
-// 「仓库文件」的详情：归不到任何模块的改动，按顶层目录分组，文件多的目录排前面。点一行开 diff。
+// 「仓库文件」的详情：归不到任何模块的改动，按顶层目录各有多少个，文件多的目录排前面。
+// 文件本身列在左侧的文件树里，这里不再逐个列（见 79-tree.js）。
 // 它不是模块：没有上下游、名字不可改、没有模块视图，所以头部只有名字和一句说明
 function showLoose() {
   const byTop = new Map();
@@ -247,13 +238,12 @@ function showLoose() {
     byTop.get(t).push(c);
   });
   const tops = [...byTop.keys()].sort((a, b) => byTop.get(b).length - byTop.get(a).length || a.localeCompare(b));
-  let inner = '';
+  let inner = '<div class="row-gap">文件在左侧的文件树里，点一个文件看 diff。</div>';
   tops.forEach(t => {
-    inner += `<div class="sub-head">${esc(t)} · ${byTop.get(t).length}</div>`;
-    byTop.get(t).forEach(c => { inner += fileChangeRow(c, escPath(t === '根目录' ? c.path : c.path.slice(t.length + 1))); });
+    inner += `<div class="row" title="${esc(t)} 下有 ${byTop.get(t).length} 个文件改动"><span class="kind file">目录</span><span class="name">${esc(t)}</span><span class="note">${byTop.get(t).length} 个文件</span></div>`;
   });
   panel.innerHTML = panelHead('out', '仓库文件', '不属于任何模块', `${looseFiles.length} 个文件有改动 · 不参与代码依赖，不占层`, '文件') +
-    blk(changeTitle(), `${looseFiles.length} 个文件`, inner, true, 'file', 'loose:changes');
+    blk(`按目录`, `${looseFiles.length} 个文件`, inner, true, 'file', 'loose:changes');
   panelGroup = LOOSE;
   markActive();
 }

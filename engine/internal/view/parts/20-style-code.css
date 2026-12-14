@@ -20,7 +20,8 @@
     cursor: pointer; color: var(--muted); line-height: 1;
   }
   .code-head button:hover { color: var(--text); }
-  /* 两栏并排：左 diff 右源码。没有改动的文件只留源码一栏 */
+  /* 两栏并排：左边 diff、右边这个文件最后的样子（源码）。没有改动的文件只留源码一栏 */
+  /* --diff-w 是左边 diff 这一栏的宽，能拖（见 80-code.js） */
   .code-cols { flex: 1 1 auto; min-height: 0; display: flex; }
   .code-col { flex: 1 1 0; min-width: 0; display: none; flex-direction: column; }
   .code-col.on { display: flex; }
