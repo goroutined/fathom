@@ -15,10 +15,18 @@ panel.addEventListener('click', ev => {
   if (add) { openSplitMenu(add, dataOf(add.closest('[data-pkg]'), 'data-pkg')); return; }
   const rm = ev.target.closest('.rm');
   if (rm) { removeFromSplit(rm.dataset.rm, rm.dataset.pkg, rm.closest('.row')); return; }
+  // 文件窗口开着时包详情里的文件名那一行：点当前文件是收起或展开；点别的文件是把文件窗口切换到它
+  const fh = ev.target.closest('[data-file-group]');
+  if (fh) {
+    const f = fh.dataset.fileGroup;
+    if (code && code.file === f) { if (openSymFiles.has(f)) openSymFiles.delete(f); else openSymFiles.add(f); showPkg(panelPkg); }
+    else openDiff(f, 0, (fileChangeMap.get(f) || {}).status === 'D' ? 'old' : 'new');
+    return;
+  }
   const chip = ev.target.closest('.chip');
   if (chip) { openSrc(chip.dataset.file, +chip.dataset.line || 0); return; }
   const more = ev.target.closest('.more');
-  if (more) { expandedDeps.add(more.dataset.rest); showPkg(selectedPkg); return; }
+  if (more) { expandedDeps.add(more.dataset.rest); showPkg(panelPkg || selectedPkg); return; }
   // 右栏里的点击只改图上的选中，右栏自己不动：点包是在图上选中这个包，点模块是在图上选中那个模块框；
   // 要看它们的详情，到图上点。只有箭头才跳走
   // 箭头都是跳走：包的箭头进到它所在的模块，模块的箭头进到那个模块自己的视图

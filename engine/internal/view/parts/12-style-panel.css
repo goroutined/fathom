@@ -182,6 +182,16 @@
   .row.chg { cursor: pointer; border-radius: 3px; padding: 2px 5px; margin: 0 -5px; }
   .row.chg:hover { background: #fff0e0; }
   .row.chg:hover .name { color: #9a5b17; }
+  /* 文件窗口开着时，包详情里的类型和函数按文件分组：一行是一个文件，能点（点了把文件窗口切到这个文件）。
+     当前打开的文件名字加粗；别的文件鼠标放上去时右边的「打开 ⇄」才出来 */
+  .row.file-head { align-items: center; margin: 6px -5px 0; padding-top: 5px; padding-bottom: 5px; border-radius: 4px; }
+  .row.file-head:hover { background: #eef4fb; }
+  .row.file-head:hover .name { color: #1c4f86; }
+  .row.file-head .caret { flex: none; width: 12px; color: #6b7a8c; font-size: 11px; }
+  .row.file-head .name { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 13.5px; }
+  .row.file-head.cur .name { font-weight: 700; color: #1c4f86; }
+  .row.file-head .go { opacity: 0; transition: opacity .15s; }
+  .row.file-head:hover .go { opacity: 1; }
   .sub-head {
     font: 12.5px/1.5 ui-monospace, "SF Mono", Menlo, monospace;
     color: var(--muted); margin: 6px 0 2px;

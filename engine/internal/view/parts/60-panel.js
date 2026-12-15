@@ -72,6 +72,7 @@ function showGroup(g, asContext = true) {
 
   panel.innerHTML = html;
   panelGroup = g;
+  panelPkg = null;
   if (asContext) currentGroup = g;
 }
 
@@ -101,6 +102,56 @@ function sidePkgRows(g) {
     (no.length ? `<div class="row-gap">和当前模块没有依赖 · ${no.length}</div>` + no.map(p => pkgRow(p, escPath(rel(p)), true)).join('') : '');
 }
 
+// 右栏此刻显示的是哪个包的详情，不是包的详情时是 null
+let panelPkg = null;
+// 文件窗口开着的时候，包详情里的「类型和方法」「函数」按文件分组：每个文件一行文件名，能点。
+// 这里记着点开了的文件；当前在文件窗口里打开的那个文件默认在这里
+const openSymFiles = new Set();
+// 文件窗口开了、换了一个文件、关了：右栏正显示着包的详情时，按现在的情况重新分组
+function syncPanelFile() {
+  openSymFiles.clear();
+  if (codePane.classList.contains('on') && code) openSymFiles.add(code.file);
+  if (panelPkg) showPkg(panelPkg);
+}
+// 从左侧文件树点开一个文件：右栏换成这个文件所在的包的详情，之前停在哪个模块不再保留。
+// 文件不属于任何包（README、配置这些）：右栏显示「仓库文件」的详情，说明它没有类型和函数
+function showFilePkg(file) {
+  const pkg = (fileChangeMap.get(file) || {}).pkg;
+  if (pkg) { showPkg(pkg); return; }
+  panelPkg = null;
+  panel.innerHTML = panelHead('out', '仓库文件', file, '不属于任何模块 · 没有类型和函数', '文件') +
+    '<div class="note">这个文件不在任何包的目录下（文档、配置等），没有可以看的类型和函数。</div>';
+  panelGroup = LOOSE;
+}
+// 文件窗口开着时用：把一个包里的符号按文件分组，每个文件一行文件名（能点，点了把文件窗口切到那个文件），
+// 点开了的文件下面是它自己的符号。render 画一个文件里的那些符号
+function fileGroups(syms, render) {
+  const byFile = new Map();
+  syms.forEach(x => { const f = x.file || ''; if (!byFile.has(f)) byFile.set(f, []); byFile.get(f).push(x); });
+  const files = [...byFile.keys()].sort((a, b) => a.localeCompare(b));
+  // 文件名去掉这些文件共有的目录前缀，右栏里短一些
+  let prefix = '';
+  if (files.length > 1) {
+    const split = f => f.split('/').slice(0, -1);
+    const first = split(files[0]);
+    let k = 0;
+    while (k < first.length && files.every(f => split(f)[k] === first[k])) k++;
+    prefix = first.slice(0, k).join('/');
+    if (prefix) prefix += '/';
+  }
+  return files.map(f => {
+    const open = openSymFiles.has(f);
+    const cur = !!code && code.file === f;
+    const label = f ? f.slice(prefix.length) : '（没有记文件）';
+    return '<div class="row file-head' + (cur ? ' cur' : '') + '" data-file-group="' + esc(f) + '" title="' +
+      (cur ? '当前打开的文件。点一下收起或展开它的符号' : '点一下把文件窗口切换到这个文件') + '">' +
+      '<span class="caret">' + (open ? '▾' : '▸') + '</span><span class="kind file">文件</span>' +
+      '<span class="name">' + esc(label) + '</span><span class="note">' + byFile.get(f).length + ' 个</span>' +
+      (cur ? '' : '<span class="go" title="在文件窗口里打开这个文件">打开 ⇄</span>') + '</div>' +
+      (open ? render(byFile.get(f)) : '');
+  }).join('');
+}
+
 function showPkg(p) {
   const syms = symbolsByPkg[p] || [];
   // 上游是依赖我的，下游是我依赖的；右栏的两块列表按这个顺序排
@@ -110,12 +161,18 @@ function showPkg(p) {
   // 头部不写变更的行数了：改动的文件在左侧文件树里
   let html = panelHead('pkg', esc(rel(p)), p, `${syms.length} 个符号 · 上游 ${ins.length} · 下游 ${outs.length}`);
 
-  // 顺序：类型 → 函数 → 上游 → 下游
-  html += typeSection(syms);
+  // 顺序：类型 → 函数 → 上游 → 下游。文件窗口开着的时候，前两块按文件分组（见 fileGroups）
+  const grouped = codePane.classList.contains('on') && !!code;
+  const types = syms.filter(x => x.kind === 'type' || x.kind === 'method');
+  if (grouped) {
+    if (code.file && !syms.some(x => x.file === code.file)) html += '<div class="note">当前打开的文件里没有类型和函数，下面是这个包里别的文件的。</div>';
+    if (types.length) html += sec('pkg:type', `类型和方法`, `${types.filter(x => x.kind === 'type').length} 个类型 · ${types.filter(x => x.kind === 'method').length} 个方法`, fileGroups(types, typeInner), 'plain', 'sym');
+  } else html += typeSection(syms);
 
   const funcs = syms.filter(s => s.kind === 'func');
   if (funcs.length) {
-    html += sec('pkg:func', `函数`, `${funcs.length} 个`, `<div class="chips">${funcs.map(f => chip(f)).join('')}</div>`, 'plain', 'sym');
+    const chips = list => `<div class="chips">${list.map(f => chip(f)).join('')}</div>`;
+    html += sec('pkg:func', `函数`, `${funcs.length} 个`, grouped ? fileGroups(funcs, chips) : chips(funcs), 'plain', 'sym');
   }
 
   // 上游、下游没点开只列前 12 个包。按所属模块分组：名字和顺序跟中间的图一致（包多的在前），
@@ -154,6 +211,7 @@ function showPkg(p) {
   listDeps('下游 · 我导入了谁', outs, '↓', 'deps');
 
   panel.innerHTML = html;
+  panelPkg = p;
   markActive();
 }
 
@@ -169,6 +227,10 @@ const chip = (s, short) => {
 
 // 类型是天然的分组：类型一行，它的方法挂在下面。找不到所属类型的方法单独放一堆。
 function typeSection(syms) {
+  return sec('pkg:type', `类型和方法`, `${syms.filter(s => s.kind === 'type').length} 个类型 · ${syms.filter(s => s.kind === 'method').length} 个方法`, typeInner(syms), 'plain', 'sym');
+}
+// 「类型和方法」这一块里面的内容：类型一行，它的方法挂在下面。按文件分组时每个点开的文件各画一份
+function typeInner(syms) {
   const types = syms.filter(s => s.kind === 'type');
   const methods = syms.filter(s => s.kind === 'method');
   if (!types.length && !methods.length) return '';
@@ -184,7 +246,7 @@ function typeSection(syms) {
   if (others.length) {
     inner += `<div class="sub-head">其他方法 · ${others.length}</div><div class="chips">${others.map(m => chip(m)).join('')}</div>`;
   }
-  return sec('pkg:type', `类型和方法`, `${types.length} 个类型 · ${methods.length} 个方法`, inner, 'plain', 'sym');
+  return inner;
 }
 
 // 「仓库文件」的详情：归不到任何模块的改动，按顶层目录各有多少个，文件多的目录排前面。
@@ -201,6 +263,7 @@ function showLoose() {
   // 文件本身列在左侧的文件树里，这里只留头部的一句说明
   panel.innerHTML = panelHead('out', '仓库文件', '不属于任何模块', `${looseFiles.length} 个文件有改动，列在左侧的文件树里，点文件看 diff · 不参与代码依赖，不占层`, '文件') + '<div class="note">鼠标放在这一栏上，文件树里不属于任何模块的改动文件会亮起来。</div>';
   panelGroup = LOOSE;
+  panelPkg = null;
   markActive();
 }
 
@@ -231,5 +294,6 @@ function baseName(p) {
 function showEmpty(msg) {
   panel.innerHTML = `<div class="empty">${msg}</div>`;
   panelGroup = null;
+  panelPkg = null;
 }
 

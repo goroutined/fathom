@@ -267,7 +267,8 @@ treeEl.addEventListener('click', ev => {
   }
   const file = ev.target.closest('.tree-file');
   if (file) {
-    // 和原来点右栏里的文件行一样：删除的文件看旧版本那一侧
+    // 和原来点右栏里的文件行一样：删除的文件看旧版本那一侧。右栏换成这个文件所在的包（见 60-panel.js 的 showFilePkg）
+    showFilePkg(file.dataset.file);
     openDiff(file.dataset.file, 0, fileChangeMap.get(file.dataset.file).status === 'D' ? 'old' : 'new');
   }
 });

@@ -52,6 +52,8 @@
   <section id="codePane" class="code-pane">
     <div class="code-head">
       <span id="codeTitle"></span>
+      <!-- 文件窗口的两种看法：diff 对照（.code-cols）和左右并排（.code-side）。选哪种记在 localStorage（见 80-code.js） -->
+      <span id="codeMode" class="code-mode" role="group" aria-label="文件窗口的看法"><button type="button" data-mode="diff" class="on" title="左边是 diff，右边是改动以后的代码">diff 对照</button><button type="button" data-mode="side" title="左边是改动之前的代码，右边是改动以后的代码，逐行对齐、一起滚动">左右并排</button></span>
       <button id="codeClose" aria-label="关闭" title="关闭（Esc），地图回来">×</button>
     </div>
     <div class="code-cols">
@@ -63,6 +65,15 @@
       <div class="code-col on">
         <div class="col-head" id="srcHead"></div>
         <pre class="col-body" id="srcBody"></pre>
+      </div>
+    </div>
+    <div id="sideView" class="code-side">
+      <div class="side-inner">
+        <div class="side-heads">
+          <div class="col-head"><b>改动之前的代码</b><span id="sideOldVer"></span></div>
+          <div class="col-head"><b>对照最终代码</b><span id="sideNewVer"></span></div>
+        </div>
+        <div class="side-body" id="sideBody"></div>
       </div>
     </div>
   </section>

@@ -2,6 +2,7 @@ package view
 
 import (
 	"encoding/json"
+	"os"
 	"os/exec"
 	"strings"
 	"testing"
@@ -64,6 +65,45 @@ console.log(JSON.stringify({
 	}
 	if got.Md {
 		t.Errorf("Markdown 不应该被高亮")
+	}
+}
+
+// 制表符要原样留在页面里，停靠位从代码的起点算、固定 4 格。
+// 浏览器默认从整行最左边算停靠位，行号占七八个字符，一级缩进就只剩不到一格；所以代码要单独包进内联块。
+func TestTabsKeepCharacterAndFixedWidth(t *testing.T) {
+	// 代码统一经 codeHtml 包进 .code：源码栏一行一次，diff 栏去掉行首的 +、- 或空格后一次
+	if !strings.Contains(template, "function codeHtml(line, lang) {") ||
+		!strings.Contains(template, "'<span class=\"code\">' + highlight(line, lang) + '</span>'") {
+		t.Fatalf("页面里找不到把代码包进 .code 的 codeHtml")
+	}
+	for _, needle := range []string{
+		"</span>${codeHtml(l, hlLang(code.file))}",
+		"esc(l[0]) + codeHtml(l.slice(1), hlLang(code && code.file))",
+	} {
+		if !strings.Contains(template, needle) {
+			t.Errorf("源码栏或 diff 栏没有用 codeHtml（找不到 %s）", needle)
+		}
+	}
+	// 旧做法留下的痕迹不能回来：把制表符换成空格
+	if strings.Contains(template[:strings.Index(template, "function highlight(line, lang) {")], "replace(/\\t/g") {
+		t.Errorf("制表符又被程序改写成了空格")
+	}
+	// 样式：内联块（停靠位从它自己的左边算）、保留空白、4 格
+	css, err := os.ReadFile("parts/20-style-code.css")
+	if err != nil {
+		t.Fatalf("读不到样式文件：%v", err)
+	}
+	rule := string(css)
+	k := strings.Index(rule, ".col-body .code {")
+	if k < 0 {
+		t.Fatalf("样式里没有 .col-body .code")
+	}
+	rule = rule[k:]
+	rule = rule[:strings.Index(rule, "}")]
+	for _, want := range []string{"display: inline-block", "white-space: pre", "tab-size: 4"} {
+		if !strings.Contains(rule, want) {
+			t.Errorf(".col-body .code 缺少 %s", want)
+		}
 	}
 }
 
@@ -158,5 +198,36 @@ func TestTreeAndStaticCompareAreWired(t *testing.T) {
 	}
 	if !(pos["22-body.html"] < pos["79-tree.js"] && pos["79-tree.js"] < pos["99-hover-init.js"]) {
 		t.Errorf("文件树的脚本应该排在骨架之后、启动之前，实际排在第 %d 片", pos["79-tree.js"])
+	}
+}
+
+// 文件窗口有两种看法，顶上切换：diff 对照（.code-cols）和左右并排（.code-side）。
+// 这里钉住开关、两种模式各自的容器和偏好键的名字都在页面上，免得以后改片段时丢掉哪一个
+func TestCodeModeSwitchIsWired(t *testing.T) {
+	for _, want := range []string{
+		`id="codeMode"`, `data-mode="diff"`, `data-mode="side"`,
+		`class="code-cols"`, `id="sideView"`, `id="sideBody"`,
+		"const CODE_MODE_KEY = 'fathom.code.mode'",
+		".code-pane.side-mode .code-side",
+	} {
+		if got := strings.Count(template, want); got != 1 {
+			t.Errorf("拼出来的页面里 %q 应该恰好出现一次，实际 %d 次", want, got)
+		}
+	}
+}
+
+// 文件窗口开着时右栏跟着文件走：从文件树点开文件，右栏换成这个文件所在的包；
+// 包详情里的类型和函数按文件分组，文件名那一行能把文件窗口切到那个文件。这里钉住这几处都在页面上
+func TestPanelFollowsOpenFile(t *testing.T) {
+	for _, want := range []string{
+		"function showFilePkg(file) {",
+		"function syncPanelFile() {",
+		"function fileGroups(syms, render) {",
+		"data-file-group=",
+		"showFilePkg(file.dataset.file);",
+	} {
+		if got := strings.Count(template, want); got != 1 {
+			t.Errorf("拼出来的页面里 %q 应该恰好出现一次，实际 %d 次", want, got)
+		}
 	}
 }

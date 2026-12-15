@@ -68,7 +68,8 @@
   .tree-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tree-dir .tree-name { font-weight: 600; }
   .tree-file .mark { flex: none; width: 12px; font-family: ui-monospace, monospace; }
-  .tree-file .mark.add { color: #2c7a3f; }
+  /* 新增的行数用蓝、删除用红，和文件窗口里 diff 的配色一致（不用绿对红，照顾红绿色弱） */
+  .tree-file .mark.add { color: #2c5f94; }
   .tree-file .mark.del { color: #b03a2e; }
   .tree-file .mark.mod { color: #9a5b17; }
   .tree-num, .tree-n { flex: none; color: var(--muted); font: 12.5px/1.4 ui-monospace, "SF Mono", Menlo, monospace; }

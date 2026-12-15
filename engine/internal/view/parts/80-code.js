@@ -48,9 +48,15 @@ function hlLang(file) {
   // 返回语言名，highlight 里再拿它去 HL 里取编译好的规则
   return EXT_LANG[file.slice(file.lastIndexOf('.') + 1).toLowerCase()] || '';
 }
+// 制表符原样留着（复制出来还是原文件的内容）。浏览器默认从整行最左边数制表符停靠位，
+// 行号占了七八个字符宽，一级缩进就只剩不到一格；所以把代码单独放进一个内联块 .code，
+// 停靠位就从代码的起点算，宽度在样式里定成 4 格（见 20-style-code.css 的 .code）
+function codeHtml(line, lang) {
+  return '<span class="code">' + highlight(line, lang) + '</span>';
+}
 // diff 行的第一个字符是 +、- 或空格，代码从第二个字符起；头尾的元信息行不高亮
 function codePart(l, cls) {
-  return (cls === 'add' || cls === 'del' || cls === 'ctx') && l.length ? esc(l[0]) + highlight(l.slice(1), hlLang(code && code.file)) : esc(l);
+  return (cls === 'add' || cls === 'del' || cls === 'ctx') && l.length ? esc(l[0]) + codeHtml(l.slice(1), hlLang(code && code.file)) : esc(l);
 }
 function highlight(line, lang) {
   const h = HL[lang];
@@ -112,6 +118,8 @@ function closeCode(inPlace) {
   if (!inPlace && st && st.fathom && st.file) { history.back(); return; }
   codePane.classList.remove('on');
   document.body.classList.remove('viewing-code');
+  // 文件窗口关了：右栏里的类型、函数回到不按文件分的样子
+  syncPanelFile();
   code = null;
   markActive();
   if (paneCtx && (paneCtx.pkg !== selectedPkg || paneCtx.mode !== mode)) { render(); fit(); }
@@ -122,6 +130,139 @@ function closeCode(inPlace) {
   syncHistory();
   renderCrumb();
 }
+
+// ---------- 左右并排 ----------
+// 文件窗口有两种看法，顶上切换：diff 对照（左边 diff、右边对照最终代码）和左右并排（左边改动之前的代码、右边改动以后的代码，逐行对齐）。
+// 选哪种记在 localStorage 里，不分仓库、不分对比，也不进地址；默认是 diff 对照
+const CODE_MODE_KEY = 'fathom.code.mode';
+let codeMode = 'diff';
+try { if (localStorage.getItem(CODE_MODE_KEY) === 'side') codeMode = 'side'; } catch (e) { /* 读不到就用默认 */ }
+const codeModeEl = document.getElementById('codeMode');
+const sideBody = document.getElementById('sideBody');
+const sideOldVer = document.getElementById('sideOldVer');
+const sideNewVer = document.getElementById('sideNewVer');
+const sideView = document.getElementById('sideView');
+// 当前这个文件两端的内容和 diff，换文件时清空。请求回来时填上；切换模式只换渲染，不重新请求已经拿到的数据。
+// base / target / diff 没取到以前是 null，取过了就是字符串（读失败是空串，比如新增的文件没有改动之前的那一版）
+let sideData = null;
+function applyCodeMode() {
+  codePane.classList.toggle('side-mode', codeMode === 'side');
+  codeModeEl.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.mode === codeMode));
+  if (codeMode === 'side') { ensureSideData(); renderSide(); }
+}
+codeModeEl.addEventListener('click', ev => {
+  const b = ev.target.closest('button[data-mode]');
+  if (!b || b.dataset.mode === codeMode) return;
+  codeMode = b.dataset.mode;
+  try { localStorage.setItem(CODE_MODE_KEY, codeMode); } catch (e) { /* 记不下就算了 */ }
+  applyCodeMode();
+});
+// 请求回来：记下这一份，数据齐了就画并排的那一栏
+function sideGot(kind, text) {
+  if (!sideData) return;
+  sideData[kind] = text;
+  renderSide();
+}
+// 并排那一栏要两端的内容。读源码的那一次请求拿到的已经是其中一端（删除的文件读的是改动之前的那一版，另一端不存在）；
+// 另一端在这里补着取，只取一次
+function ensureSideData() {
+  const d = sideData;
+  if (!code || !d || d.binary || d.pending) return;
+  if (code.ref) { d.target = ''; return; }           // 看的是删除的文件：改动以后的那一版不存在
+  if (d.base !== null) return;
+  d.pending = true;
+  // 基线没写就是最近一次提交。接口里 ref 留空会去读目标版本，所以这里要写明 HEAD
+  const ref = DATA.baseRef || 'HEAD';
+  fetch(apiUrl('/api/file', { path: code.file, ref }))
+    .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); })
+    .then(t => { d.pending = false; sideGot('base', t); },
+          () => { d.pending = false; sideGot('base', ''); });   // 新增的文件没有改动之前的那一版，当空的
+}
+// 文件内容按行切开。最后一行是文件结尾的换行切出来的空串，不算一行
+function sideLines(text) {
+  if (text === '') return [];            // 没有这一端：新增的文件没有改动之前的那一版，删除的文件没有改动以后的那一版
+  const a = text.split('\n');
+  if (a.length > 1 && a[a.length - 1] === '') a.pop();
+  return a;
+}
+// 从 unified diff 里取出各个改动块：从旧文件、新文件的第几行开始，块里每一行是删除、新增还是没改
+function sideHunks(text) {
+  if (!text || !text.trim()) return [];
+  const hunks = [];
+  text.split('\n').forEach(l => {
+    const m = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(l);
+    if (m) { hunks.push({ old: +m[1], neu: +m[2], lines: [] }); return; }
+    const h = hunks[hunks.length - 1];
+    if (!h) return;
+    if (l.startsWith('-')) h.lines.push('-');
+    else if (l.startsWith('+')) h.lines.push('+');
+    else if (l.startsWith(' ')) h.lines.push(' ');
+  });
+  return hunks;
+}
+// 画左右并排。一行是左右两半：没改动的行左右一一对应；改动处里被删除的行只在左边、新增的行只在右边，
+// 另一边留一个空的占位；一删一增挨着的按出现顺序配到同一行。
+// 怎么对齐按 unified diff 算（改动块之外按行号一一对应），每一行的文字取自两端各自的文件
+function renderSide() {
+  const d = sideData;
+  if (!code || !d || codeMode !== 'side') return;
+  const baseName = sideName('base', DATA.diff ? DATA.diff.Base : (DATA.baseRef || ''));
+  const targetName = sideName('target', DATA.diff ? DATA.diff.Target : '当前工作区');
+  const scope = changeScope() ? '（' + changeScope() + '）' : '';
+  sideOldVer.textContent = baseName;
+  sideNewVer.textContent = targetName + scope;
+  // 没有文本改动的文件没有 diff 可取：diff 保持 null 也算齐了
+  const hasDiff = fileChangeSet.has(code.file) && !d.binary;
+  if (d.base === null || d.target === null || (hasDiff && d.diff === null)) {
+    sideBody.innerHTML = '<div class="side-msg">加载中…</div>';
+    return;
+  }
+  if (d.binary) {
+    sideBody.innerHTML = '<div class="side-msg">二进制文件，没有可以显示的文本，也没有文本对比。</div>';
+    return;
+  }
+  const A = sideLines(d.base), B = sideLines(d.target);
+  const rows = [];
+  let oi = 0, ni = 0;          // 接下来该对上的是旧文件、新文件的第几行（从 0 数）
+  let dels = [], adds = [];
+  const flush = () => {
+    const k = Math.max(dels.length, adds.length);
+    for (let x = 0; x < k; x++) rows.push({ a: dels[x] === undefined ? null : dels[x], b: adds[x] === undefined ? null : adds[x], chg: true });
+    dels = []; adds = [];
+  };
+  sideHunks(d.diff).forEach(h => {
+    // 改动块之前的行按行号一一对应
+    while (oi < h.old - 1 && ni < h.neu - 1) rows.push({ a: oi++, b: ni++, chg: false });
+    oi = Math.max(oi, h.old - 1); ni = Math.max(ni, h.neu - 1);
+    h.lines.forEach(t => {
+      if (t === '-') dels.push(oi++);
+      else if (t === '+') adds.push(ni++);
+      else { flush(); rows.push({ a: oi++, b: ni++, chg: false }); }
+    });
+    flush();
+  });
+  // 最后一个改动块以后的行
+  while (oi < A.length || ni < B.length) rows.push({ a: oi < A.length ? oi++ : null, b: ni < B.length ? ni++ : null, chg: false });
+  const lang = hlLang(code.file);
+  const cell = (side, idx, lines, r) => {
+    if (idx === null) return '<span class="scell ' + side + ' gap"></span>';
+    const changed = r.chg ? (side === 'old' ? ' del' : ' add') : '';
+    const picked = code.line && idx + 1 === code.line && (code.ref ? side === 'old' : side === 'new');
+    return '<span class="scell ' + side + changed + (picked ? ' pick' : '') + '"><span class="ln">' + (idx + 1) + '</span>' + codeHtml(lines[idx], lang) + '</span>';
+  };
+  sideBody.innerHTML = rows.map((r, i) => {
+    // 改动块的第一行上面、最后一行下面各一条细线，块和块之间分得开
+    const edge = (r.chg && !(rows[i - 1] && rows[i - 1].chg) ? ' b0' : '') + (r.chg && !(rows[i + 1] && rows[i + 1].chg) ? ' b1' : '');
+    return '<div class="sr' + (r.chg ? ' chg' : '') + edge + '">' + cell('old', r.a, A, r) + cell('new', r.b, B, r) + '</div>';
+  }).join('') || '<div class="side-msg">两边都是空文件。</div>';
+  // 从符号跳过来时带着行号：滚到那一行，只滚这一次（后面数据陆续到齐重画时不再滚）
+  if (!d.scrolled) {
+    const row = sideBody.querySelector('.sr:has(.pick)');
+    if (row) { d.scrolled = true; requestAnimationFrame(() => { sideView.scrollTop = row.offsetTop - 60; }); }
+  }
+}
+applyCodeMode();
+
 
 // 两个栏头：源码写的是哪个版本、停在第几行；diff 写的是哪两个版本比、改了多少行
 function renderHeads(hasDiff) {
@@ -169,24 +310,29 @@ async function renderFile() {
   srcBody.innerHTML = binary ? '<div class="empty-diff">二进制文件，没有可以显示的文本，也没有文本对比。</div>' : '加载中…';
   if (hasDiff) diffBody.textContent = '加载中…';
   markActive();
+  // 左右并排要用的数据：换文件就清空，下面几个请求回来时再填上（见 renderSide）
+  // 右栏正显示着包的详情时，按现在打开的文件把类型、函数重新分组（见 60-panel.js）
+  if (typeof syncPanelFile === 'function') syncPanelFile();
+  sideData = { base: null, target: null, diff: null, binary, pending: false, scrolled: false };
+  applyCodeMode();
 
   if (binary) return;
   // 出错时把服务端那句原因带出来（比如「基线里没有这个文件」）；r.text() 是个 Promise，直接拼上去只剩「[object Promise]」
   const get = url => fetch(url).then(async r => { if (!r.ok) throw new Error((await r.text()).trim() || ('HTTP ' + r.status)); return r.text(); });
   get(apiUrl('/api/file', { path: c.file, ref: c.ref, target: DATA.targetRef }))
-    .then(t => { if (mine === codeSeq) renderSrc(t); },
-          e => { if (mine === codeSeq) srcBody.textContent = '读取失败：' + e.message; });
+    .then(t => { if (mine === codeSeq) { renderSrc(t); sideGot(code.ref ? 'base' : 'target', t); } },
+          e => { if (mine === codeSeq) { srcBody.textContent = '读取失败：' + e.message; sideGot(code.ref ? 'base' : 'target', ''); } });
   if (hasDiff) {
     get(apiUrl('/api/diff', { path: c.file, base: DATA.baseRef, target: DATA.targetRef }))
-      .then(t => { if (mine === codeSeq) renderDiff(t); },
-            e => { if (mine === codeSeq) diffBody.textContent = '读取失败：' + e.message; });
+      .then(t => { if (mine === codeSeq) { renderDiff(t); sideGot('diff', t); } },
+            e => { if (mine === codeSeq) { diffBody.textContent = '读取失败：' + e.message; sideGot('diff', ''); } });
   }
 }
 
 function renderSrc(text) {
   srcBody.innerHTML = text.split('\n').map((l, i) => {
     const n = i + 1;
-    return `<div class="dl${n === code.line ? ' hl' : ''}" data-line="${n}"><span class="ln">${n}</span>${highlight(l, hlLang(code.file))}</div>`;
+    return `<div class="dl${n === code.line ? ' hl' : ''}" data-line="${n}"><span class="ln">${n}</span>${codeHtml(l, hlLang(code.file))}</div>`;
   }).join('');
   const hl = srcBody.querySelector('.hl');
   // 等一帧再算：刚换完内容时容器高度还没定下来
